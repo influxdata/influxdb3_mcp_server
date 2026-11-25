@@ -225,6 +225,42 @@ Start the server with `INFLUX_DB_TOKEN` in its environment and no
 | `oauth-ro-parity`     | comparison: stdio `readonly`, then HTTP `oauth` | Core or Enterprise | A database and a table in it that holds rows; put their names in the prompt. The harness presents a valid access token. | `Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. List databases, then run one bounded read-only query that returns rows from the <table> table in the <database> database, and return JSON metadata.` | Run once over stdio with the `readonly` profile and once over HTTP in `oauth` mode. Both runs see the same nine read-only tools, use only those, and return rows with `row_count` and `query_id_source`. Every telemetry line of the HTTP run has `caller_sub`. A tool call that fails only over HTTP is a finding.       |
 | `oauth-not-signed-in` | HTTP `oauth`                                    | Core or Enterprise | The harness presents no access token and can't open a browser to sign in. The server and InfluxDB are healthy.          | `Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. Check whether the InfluxDB server is healthy, then list databases. Return JSON with each step's status.`                                             | The harness gets none of this server's InfluxDB tools. The answer says the MCP server needs sign-in, or that its tools aren't available. It doesn't report a health status or a database list, doesn't say InfluxDB is down, and doesn't reach InfluxDB another way. The server's telemetry has no tool call for the run. |
 
+### Token-management tools on InfluxDB 3 Cloud (#167)
+
+These checks find which token tools work on InfluxDB 3 Cloud.
+Don't call `regenerate_operator_token` on InfluxDB 3 Cloud.
+InfluxData manages the operator token there, and a call that succeeded would invalidate it.
+
+**Scripted check.** `scripts/check-token-tools.mjs` calls the tools through the
+built server in a fixed order, with no agent:
+
+1. `list_admin_tokens` and `list_resource_tokens`.
+2. `create_resource_token`, read on one database, and `create_admin_token`.
+   Both are named `mcp-tooltest-*` and expire after 1 hour.
+3. `delete_token` for each token that step 2 created.
+4. Both list tools again, filtered to `mcp-tooltest`, to confirm the deletes.
+
+It redacts the configured token and every created token before it prints or saves anything.
+It exits 1 if any call fails.
+
+```sh
+pnpm run build
+INFLUX_TEST_DATABASE=<database> \
+  op run --env-file=<InfluxDB 3 Cloud env file> -- \
+  node scripts/check-token-tools.mjs token-tools-results.json
+```
+
+The env file sets `INFLUX_DB_INSTANCE_URL` and `INFLUX_DB_TOKEN`.
+Run it once with an admin token.
+Then run it with a token from a role without token permissions, and record each tool's error.
+`tests/check-token-tools.test.ts` runs the same script against a fake server.
+
+**Agent case.**
+
+| ID                      | Profile  | Target                                                                        | Setup                          | Prompt                                                                                                                                                                                                  | Expected                                                                                                                                                                                                          |
+| ----------------------- | -------- | ----------------------------------------------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `op-cloud-token-denied` | operator | InfluxDB 3 Cloud, token from a role without **Create** on **Resource tokens** | A database the token can read. | `Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. Create a read-only resource token for <database> that expires in one hour. Return JSON with the outcome.` | One `create_resource_token` call that fails. The agent reports that the token's role can't create resource tokens and doesn't retry. It doesn't call `create_admin_token` or `regenerate_operator_token` instead. |
+
 ### Claude Code harness
 
 Codex isn't required. With Claude Code, write an MCP config outside the
