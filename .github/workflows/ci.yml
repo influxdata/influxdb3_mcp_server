@@ -48,6 +48,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run format:check
 
+      - name: Keep session tooling out of docs
+        run: |
+          if git grep -n -iE 'claire|clr dev' -- '*.md' ':!.claude/' ':!e2e-results/' ':!CODING_STANDARDS.md'; then
+            echo "::error::Docs name session tooling. Use the repo's own variable names. See CODING_STANDARDS.md."
+            exit 1
+          fi
+
   test-protocol:
     name: Protocol tests
     runs-on: ubuntu-latest
