@@ -48,10 +48,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run format:check
 
-      - name: Keep session tooling out of docs
+      - name: Keep session tooling out of the repo
         run: |
-          if git grep -n -iE 'claire|clr dev' -- '*.md' ':!.claude/' ':!e2e-results/' ':!CODING_STANDARDS.md'; then
-            echo "::error::Docs name session tooling. Use the repo's own variable names. See CODING_STANDARDS.md."
+          if git grep -n -iE 'claire|clr dev|INFLUXDB3_CLOUD_(URL|TOKEN|BUCKET|ORG)' -- ':!.claude/' ':!e2e-results/' ':!CODING_STANDARDS.md' ':!.github/workflows/ci.yml'; then
+            echo "::error::Files name session tooling. Use the repo's own variable names. See CODING_STANDARDS.md."
             exit 1
           fi
 
@@ -162,9 +162,9 @@ jobs:
       - name: Integration tests
         run: pnpm run test:integration:cloud-serverless
         env:
-          INFLUXDB3_CLOUD_URL: ${{ secrets.INFLUXDB_CLOUD_URL }}
-          INFLUXDB3_CLOUD_TOKEN: ${{ secrets.INFLUXDB_CLOUD_TOKEN }}
-          INFLUXDB3_CLOUD_BUCKET: "mcp-ci-tests"
+          INFLUX_DB_INSTANCE_URL: ${{ secrets.INFLUXDB_CLOUD_URL }}
+          INFLUX_DB_TOKEN: ${{ secrets.INFLUXDB_CLOUD_TOKEN }}
+          INFLUX_TEST_DATABASE: "mcp-ci-tests"
 
   # Future: test-integration-enterprise
   # Requires Enterprise Docker image and license key.
