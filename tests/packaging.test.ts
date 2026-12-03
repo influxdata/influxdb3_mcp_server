@@ -50,7 +50,9 @@ describe("runtime imports are declared as dependencies", () => {
   const imports = srcFilesByImportedNonBuiltinPackage();
 
   it("finds the packages src/ imports at all (guards the scanner itself)", () => {
-    expect([...imports.keys()].sort()).toContain("@modelcontextprotocol/sdk");
+    expect([...imports.keys()].sort()).toContain(
+      "@modelcontextprotocol/server",
+    );
     expect([...imports.keys()]).toContain("zod");
   });
 

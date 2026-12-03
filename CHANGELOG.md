@@ -5,6 +5,18 @@ This changelog records all notable changes to the official InfluxDB 3 MCP Server
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- The MCP SDK moved from `@modelcontextprotocol/sdk` 1.32.0 to its 2.x
+  packages: `@modelcontextprotocol/server` 2.4.0 at runtime, and
+  `@modelcontextprotocol/client` 2.4.0 for tests and the smoke script.
+  The server still speaks MCP protocol versions up to `2025-11-25` over
+  stdio. Tools, resources, prompts, and their responses are unchanged.
+- A `tools/call` request with no tool `name` now gets JSON-RPC error
+  `-32602` (invalid params) instead of `-32603` (internal error).
+
 ## [2.1.0]
 
 ### Added

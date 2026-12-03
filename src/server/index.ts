@@ -1,13 +1,9 @@
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import {
-  CallToolRequestSchema,
-  ListToolsRequestSchema,
-  ListResourcesRequestSchema,
-  ReadResourceRequestSchema,
-  ListPromptsRequestSchema,
-  GetPromptRequestSchema,
-  PingRequestSchema,
-} from "@modelcontextprotocol/sdk/types.js";
+import { Server } from "@modelcontextprotocol/server";
+import type {
+  CallToolResult,
+  GetPromptResult,
+  ListToolsResult,
+} from "@modelcontextprotocol/server";
 
 import { loadConfig, validateConfig } from "../config.js";
 import { InfluxDBMasterService } from "../services/influxdb-master.service.js";
@@ -102,17 +98,17 @@ export function createServer(): Server {
     },
   );
 
-  server.setRequestHandler(ListToolsRequestSchema, async () => {
+  server.setRequestHandler("tools/list", async () => {
     return {
       tools: tools.map((tool) => ({
         name: tool.name,
         description: tool.description,
         inputSchema: tool.inputSchema,
-      })),
+      })) as ListToolsResult["tools"],
     };
   });
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler("tools/call", async (request) => {
     const { name, arguments: args } = request.params;
     const tool = tools.find((t) => t.name === name);
     const requestId = createRequestId();
@@ -157,15 +153,15 @@ export function createServer(): Server {
       const validatedArgs = parsed.data;
       const result = await tool.handler(validatedArgs);
       logMcpToolResult(name, requestId, startedAt, result);
-      return result;
+      return result as CallToolResult;
     } catch (error) {
       const result = errorResponse(error, "tool_exception");
       logMcpToolResult(name, requestId, startedAt, result);
-      return result;
+      return result as CallToolResult;
     }
   });
 
-  server.setRequestHandler(ListResourcesRequestSchema, async () => {
+  server.setRequestHandler("resources/list", async () => {
     return {
       resources: resources.map((resource) => ({
         name: resource.name,
@@ -176,7 +172,7 @@ export function createServer(): Server {
     };
   });
 
-  server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+  server.setRequestHandler("resources/read", async (request) => {
     const { uri } = request.params;
     const resource = resources.find((r) => r.uri === uri);
 
@@ -187,7 +183,7 @@ export function createServer(): Server {
     return await resource.handler();
   });
 
-  server.setRequestHandler(ListPromptsRequestSchema, async () => {
+  server.setRequestHandler("prompts/list", async () => {
     return {
       prompts: prompts.map((prompt) => ({
         name: prompt.name,
@@ -197,7 +193,7 @@ export function createServer(): Server {
     };
   });
 
-  server.setRequestHandler(GetPromptRequestSchema, async (request) => {
+  server.setRequestHandler("prompts/get", async (request) => {
     const { name, arguments: args } = request.params;
     const prompt = prompts.find((p) => p.name === name);
 
@@ -205,10 +201,10 @@ export function createServer(): Server {
       throw new Error(`Unknown prompt: ${name}`);
     }
 
-    return await prompt.handler(args);
+    return (await prompt.handler(args)) as GetPromptResult;
   });
 
-  server.setRequestHandler(PingRequestSchema, async () => {
+  server.setRequestHandler("ping", async () => {
     return {};
   });
 

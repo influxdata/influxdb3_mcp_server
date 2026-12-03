@@ -68,13 +68,14 @@
   ],
   "dependencies": {
     "@influxdata/influxdb3-client": "1.4.0",
-    "@modelcontextprotocol/sdk": "1.32.0",
+    "@modelcontextprotocol/server": "2.4.0",
     "axios": "1.20.0",
     "dotenv": "16.6.1",
     "zod": "4.6.6"
   },
   "devDependencies": {
     "@eslint/js": "9.39.4",
+    "@modelcontextprotocol/client": "2.4.0",
     "@types/node": "24.12.0",
     "@typescript-eslint/eslint-plugin": "8.57.2",
     "@typescript-eslint/parser": "8.57.2",
