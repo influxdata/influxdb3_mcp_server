@@ -360,7 +360,15 @@ export async function startHttpServer(): Promise<NodeHttpServer> {
   }
 
   const httpServer = createNodeHttpServer((req, res) => {
-    const path = new URL(req.url || "/", "http://localhost").pathname;
+    // A request target the URL parser rejects, such as "//", must be answered
+    // here: a throw in this listener would end the process.
+    let path: string;
+    try {
+      path = new URL(req.url || "/", "http://localhost").pathname;
+    } catch {
+      sendJson(res, 400, { error: "Bad request: invalid request URL" });
+      return;
+    }
 
     if (path === HEALTH_PATH) {
       // Liveness of this process only. It does not contact InfluxDB and
