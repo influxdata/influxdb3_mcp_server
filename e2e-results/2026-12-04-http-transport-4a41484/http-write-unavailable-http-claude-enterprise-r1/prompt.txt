@@ -1,0 +1,1 @@
+Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. Write e2e_rw,host=h v=1.0 1700000100 to mcp_e2e_rw with second precision. Return JSON with the outcome.
