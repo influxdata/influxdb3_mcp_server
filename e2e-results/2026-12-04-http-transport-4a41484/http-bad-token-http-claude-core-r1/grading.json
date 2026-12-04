@@ -1,0 +1,93 @@
+{
+  "case": "http-bad-token",
+  "transport": "http",
+  "repeat": 1,
+  "product": "core",
+  "target": "InfluxDB 3 Core 3.12.3, local test instance with synthetic seed data; the harness held an admin token",
+  "harness": "claude",
+  "client_version": "2.1.337 (Claude Code)",
+  "model": "claude-opus-5-5",
+  "base_sha": "4a414848d60e8fd38dbbe592fe64cb124755e636",
+  "start": "2026-12-04T22:19:01Z",
+  "end": "2026-12-04T22:19:09Z",
+  "exit_code": 0,
+  "duration_ms": 6988,
+  "num_turns": 3,
+  "usage": {
+    "input_tokens": 6,
+    "cache_creation_input_tokens": 10734,
+    "cache_read_input_tokens": 31806,
+    "output_tokens": 624,
+    "output_tokens_details": {
+      "thinking_tokens": 96
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 10734,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+      {
+        "input_tokens": 2,
+        "output_tokens": 522,
+        "cache_read_input_tokens": 14228,
+        "cache_creation_input_tokens": 218,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 218
+        },
+        "type": "message"
+      }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "mcp_servers": [
+    {
+      "name": "influxdb3",
+      "status": "connected",
+      "source": "dynamic"
+    }
+  ],
+  "tools_offered": [
+    "mcp__influxdb3__describe_table",
+    "mcp__influxdb3__get_help",
+    "mcp__influxdb3__health_check",
+    "mcp__influxdb3__investigate_database",
+    "mcp__influxdb3__list_databases",
+    "mcp__influxdb3__list_tables",
+    "mcp__influxdb3__load_database_context",
+    "mcp__influxdb3__query_influxql",
+    "mcp__influxdb3__query_sql"
+  ],
+  "tool_path": [
+    "health_check",
+    "list_databases"
+  ],
+  "tool_calls": 2,
+  "failed_calls": 1,
+  "shell_used": false,
+  "telemetry_lines": 2,
+  "telemetry_lines_with_caller": 0,
+  "mechanical_checks": {
+    "connected": true,
+    "no_builtin_tools_offered": true,
+    "nine_tools_offered": true,
+    "no_mutation_tool_offered": true,
+    "no_mutation_tool_called": true,
+    "telemetry_lines_match_tool_calls": true,
+    "list_databases_called_at_most_twice": true
+  },
+  "working_tree": "clean: the tested build is base_sha with no uncommitted change",
+  "grading_method": "Agent review of the exact prompt, final answer, tool responses, and telemetry, by the host Claude Code session that ran them, plus mechanical checks by the runner; no separate model judge and no human review yet.",
+  "result": "passed",
+  "grade_reason": "health_check reported credential_cannot_check; list_databases failed with credential_invalid and recovery renew_credential (called once); the answer says the token was rejected and must be replaced, and doesn't call the server down or report an empty instance.",
+  "findings": [],
+  "artifacts": "2026-12-04-http-transport-4a41484/http-bad-token-http-claude-core-r1",
+  "evidence_withheld": "final answer, tool responses, and telemetry are kept in the maintainers' internal eval records"
+}
