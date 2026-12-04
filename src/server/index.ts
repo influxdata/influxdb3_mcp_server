@@ -80,13 +80,8 @@ export function createServer(): Server {
   return server;
 }
 
-/**
- * Build a server and its InfluxDB services from an explicit configuration.
- * The HTTP transport calls this once per request, so it logs nothing itself.
- */
 export function createServerWithConfig(config: McpServerConfig): {
   server: Server;
-  influxService: InfluxDBMasterService;
   summary: string;
 } {
   validateConfig(config);
@@ -110,6 +105,13 @@ export function createServerWithConfig(config: McpServerConfig): {
       },
     },
   );
+
+  server.onclose = () => {
+    const client = influxService.getClient();
+    if (client) {
+      void client.close().catch(() => {});
+    }
+  };
 
   server.setRequestHandler("tools/list", async () => {
     return {
@@ -223,7 +225,6 @@ export function createServerWithConfig(config: McpServerConfig): {
 
   return {
     server,
-    influxService,
     summary: `${tools.length} tools, ${resources.length} resources, ${prompts.length} prompts`,
   };
 }

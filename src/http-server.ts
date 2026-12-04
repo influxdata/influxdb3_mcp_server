@@ -16,14 +16,15 @@ import {
   OAUTH_AUTH_MODE,
 } from "./http-oauth.js";
 import { createServerWithConfig } from "./server/index.js";
-import { InfluxDBMasterService } from "./services/influxdb-master.service.js";
 import { runWithToolCaller } from "./services/telemetry.service.js";
 
 const MCP_PATH = "/mcp";
-const HEALTH_PATH = "/healthz";
+const LIVENESS_PATH = "/healthz";
+const CONFIG_VALIDATION_TOKEN = "startup-configuration-check";
 
-/** The caller's InfluxDB token is the credential, and is sent on to InfluxDB. */
 export const PASSTHROUGH_AUTH_MODE = "influxdb-token-passthrough";
+
+type HttpAuthMode = typeof PASSTHROUGH_AUTH_MODE | typeof OAUTH_AUTH_MODE;
 
 interface HttpSettings {
   host: string;
@@ -81,13 +82,7 @@ function loadHttpSettings(): HttpSettings {
   };
 }
 
-/**
- * The HTTP transport never guesses how to authenticate callers: the operator
- * must name the mode. Leaving it unset stops startup.
- */
-function requireAuthMode():
-  | typeof PASSTHROUGH_AUTH_MODE
-  | typeof OAUTH_AUTH_MODE {
+function requireAuthMode(): HttpAuthMode {
   const raw = process.env.MCP_HTTP_AUTH_MODE;
   if (raw === PASSTHROUGH_AUTH_MODE || raw === OAUTH_AUTH_MODE) {
     return raw;
@@ -102,34 +97,35 @@ function requireAuthMode():
   );
 }
 
-/**
- * Build the configuration for one caller. The InfluxDB host, product type and
- * cluster identifiers come from the server's environment. The token comes
- * from the caller and replaces any token in the environment. A management
- * token in the environment is never used, because it would let every caller
- * act with the server's privileges. The tool profile defaults to readonly
- * here; set INFLUX_MCP_TOOL_PROFILE explicitly to widen it.
- */
-function configForCallerToken(token: string): McpServerConfig {
-  const base = loadHttpConfig();
+function loadHttpConfig(authMode: HttpAuthMode): McpServerConfig {
+  const base = loadConfig();
+  const usesServerCredentials = authMode === OAUTH_AUTH_MODE;
   return {
     ...base,
     influx: {
       ...base.influx,
-      token,
-      management_token: undefined,
+      token: usesServerCredentials ? base.influx.token : undefined,
+      management_token: usesServerCredentials
+        ? base.influx.management_token
+        : undefined,
     },
-  };
-}
-
-function loadHttpConfig(): McpServerConfig {
-  const base = loadConfig();
-  return {
-    ...base,
     tools: {
       profile: process.env.INFLUX_MCP_TOOL_PROFILE
         ? base.tools.profile
         : "readonly",
+    },
+  };
+}
+
+function configForRequest(
+  config: McpServerConfig,
+  forwardedCallerToken?: string,
+): McpServerConfig {
+  return {
+    ...config,
+    influx: {
+      ...config.influx,
+      token: forwardedCallerToken ?? config.influx.token,
     },
   };
 }
@@ -181,7 +177,6 @@ function isLoopbackHost(host: string): boolean {
   );
 }
 
-/** Loopback, or Docker's name for the machine the container runs on. */
 function isSameMachineHost(host: string): boolean {
   return isLoopbackHost(host) || host.toLowerCase() === "host.docker.internal";
 }
@@ -195,14 +190,6 @@ export interface PlaintextExposure {
   listenerCredentialLabel?: string;
 }
 
-/**
- * Callers' InfluxDB tokens cross two hops: caller to this server, and this
- * server to InfluxDB. Find the hops that would carry them unencrypted to
- * another machine. Each is an error that stops startup, unless the operator
- * has set that hop's override, which turns it into a warning. The overrides
- * exist for deployments where plain HTTP is acceptable: TLS terminated in
- * front of this server, or a trusted network such as an air-gapped site.
- */
 export function findPlaintextExposure(exposure: PlaintextExposure): {
   errors: string[];
   warnings: string[];
@@ -223,11 +210,9 @@ export function findPlaintextExposure(exposure: PlaintextExposure): {
     }
   }
 
-  // Cloud Dedicated ignores the URL: its hosts are fixed https:// addresses.
-  if (
-    exposure.productType !== InfluxProductType.CloudDedicated &&
-    exposure.influxUrl
-  ) {
+  const usesConfiguredInfluxUrl =
+    exposure.productType !== InfluxProductType.CloudDedicated;
+  if (usesConfiguredInfluxUrl && exposure.influxUrl) {
     let parsed: URL | undefined;
     try {
       parsed = new URL(exposure.influxUrl);
@@ -263,19 +248,17 @@ export async function startHttpServer(): Promise<NodeHttpServer> {
       ? createOAuthGate(loadOAuthSettings())
       : undefined;
 
-  // Fail at startup, not on the first request, when the InfluxDB endpoint or
-  // tool profile is misconfigured. The placeholder is never sent anywhere.
-  const startupConfig = oauth
-    ? loadHttpConfig()
-    : configForCallerToken("startup-configuration-check");
-  validateConfig(startupConfig);
+  const httpConfig = loadHttpConfig(authMode);
+  validateConfig(
+    configForRequest(httpConfig, oauth ? undefined : CONFIG_VALIDATION_TOKEN),
+  );
 
   const forwardedCallerTokenDestination = oauth
     ? undefined
-    : startupConfig.influx.url;
+    : httpConfig.influx.url;
   const plaintext = findPlaintextExposure({
     listenHost: settings.host,
-    productType: startupConfig.influx.type,
+    productType: httpConfig.influx.type,
     influxUrl: forwardedCallerTokenDestination,
     allowPlaintextListener: settings.allowPlaintextListener,
     allowPlaintextInfluxdb: settings.allowPlaintextInfluxdb,
@@ -302,31 +285,19 @@ export async function startHttpServer(): Promise<NodeHttpServer> {
     }
   }
 
-  function releaseInfluxClient(influxService: InfluxDBMasterService): void {
-    const client = influxService.getClient();
-    if (client) {
-      void client.close().catch(() => {});
-    }
-  }
-
   function reportTransportError(error: Error): void {
     console.error(`[MCP] HTTP transport error: ${error.message}`);
   }
 
-  // One server and one set of InfluxDB services per request, built from the
-  // credential handleMcp attached to the request and released when the SDK
-  // closes the server at the end of the exchange.
   const mcpHandler = createMcpHandler(
     (context) => {
       const callerToken = context.authInfo?.token;
       if (!callerToken) {
         throw new Error("Request reached the MCP handler without a credential");
       }
-      const influxConfig = oauth
-        ? loadHttpConfig()
-        : configForCallerToken(callerToken);
-      const { server, influxService } = createServerWithConfig(influxConfig);
-      server.onclose = () => releaseInfluxClient(influxService);
+      const { server } = createServerWithConfig(
+        configForRequest(httpConfig, oauth ? undefined : callerToken),
+      );
       return server;
     },
     { onerror: reportTransportError },
@@ -356,8 +327,8 @@ export async function startHttpServer(): Promise<NodeHttpServer> {
       return;
     }
 
-    const token = bearerToken(req);
-    if (!token) {
+    const callerToken = bearerToken(req);
+    if (!callerToken) {
       sendRpcError(
         res,
         401,
@@ -368,9 +339,7 @@ export async function startHttpServer(): Promise<NodeHttpServer> {
       return;
     }
 
-    // The SDK adapter hands req.auth to the per-request factory above. The
-    // token is not checked here: InfluxDB accepts or refuses it on first use.
-    req.auth = { token, clientId: authMode, scopes: [] };
+    req.auth = { token: callerToken, clientId: authMode, scopes: [] };
     await serveMcp(req, res);
   }
 
@@ -385,9 +354,7 @@ export async function startHttpServer(): Promise<NodeHttpServer> {
       return;
     }
 
-    if (path === HEALTH_PATH) {
-      // Liveness of this process only. It does not contact InfluxDB and
-      // needs no credential, so an orchestrator can probe it.
+    if (path === LIVENESS_PATH) {
       sendJson(res, 200, { status: "ok" });
       return;
     }
