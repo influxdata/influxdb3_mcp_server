@@ -563,9 +563,11 @@ The API identifier can't be changed after you create the API. If it differs
 from `MCP_OAUTH_RESOURCE_URL` by even one character, Auth0 refuses the
 sign-in with `Service not found`.
 
-The same steps with the [Auth0 CLI](https://github.com/auth0/auth0-cli),
-after `auth0 login` with the `create:resource_servers`, `read:resource_servers`,
-`create:clients`, `read:tenant_settings`, and `update:tenant_settings` scopes:
+You can do the same setup with the [Auth0 CLI](https://github.com/auth0/auth0-cli).
+Sign in with `auth0 login`,
+and request the `create:resource_servers`, `read:resource_servers`,
+`create:clients`, `read:tenant_settings`, and `update:tenant_settings` scopes.
+Then run these commands:
 
 ```sh
 auth0 apis create --name "InfluxDB 3 MCP" --identifier https://mcp.example.com/mcp --signing-alg RS256
@@ -574,15 +576,16 @@ auth0 apps create --name "Claude Code" --type native --callbacks http://localhos
 auth0 api get "resource-servers" | grep -A6 subject_type_authorization
 ```
 
-When `apis create` asks for scopes, leave them empty unless you set
-`MCP_OAUTH_REQUIRED_SCOPES`. The last command shows each API's access
-policies. If your API's `user` policy is
-`allow_all`, step 4 is already done. Otherwise, grant the application access
-as step 4 describes. The issuer for step 5 is your tenant's domain, as
-`auth0 tenants list` shows it, with `https://` in front and a trailing slash.
+When `apis create` asks for scopes, leave them empty
+unless you set `MCP_OAUTH_REQUIRED_SCOPES`.
+The last command shows the access policies of each API.
+If your API's `user` policy is `allow_all`, step 4 is already done.
+Otherwise, grant the application access as step 4 describes.
+For step 5, the issuer is your tenant's domain as `auth0 tenants list` shows it,
+with `https://` in front and a trailing slash.
 
-To try this mode on your own machine without an identity provider account, see
-[the local OAuth example](examples/oauth-local/README.md).
+To try this mode on your own machine without an identity provider account,
+see [the local OAuth example](examples/oauth-local/README.md).
 
 At startup the server checks the identity provider's metadata and discovers
 the signing-key endpoint. If the metadata names a different issuer, the
