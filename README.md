@@ -519,6 +519,10 @@ INFLUX_DB_TOKEN=<the token the server uses for every signed-in person>
 > information available in the access token. When the token has no subject
 > claim, telemetry omits `caller_sub`. When the token has no recognized client
 > ID claim, telemetry records `caller_client_id` as `unknown`.
+>
+> `INFLUX_MCP_TOOL_PROFILE` also applies to every signed-in person. If you set
+> it to `readwrite` or `operator`, everyone who can sign in can write data, or
+> administer databases and tokens, with the server's tokens.
 
 Your identity provider must:
 
@@ -644,7 +648,10 @@ stdio transport doesn't run these checks.
 
 In `oauth` mode only the client-to-server connection is checked. The token
 sent to InfluxDB is the server's own, as it is over stdio, so
-`MCP_HTTP_ALLOW_PLAINTEXT_INFLUXDB` has no effect.
+`MCP_HTTP_ALLOW_PLAINTEXT_INFLUXDB` has no effect. The server starts without
+an error or a warning when `INFLUX_DB_INSTANCE_URL` is `http://` on another
+machine, and its own token then crosses that network unencrypted. Use an
+`https://` InfluxDB URL unless you trust that network.
 
 To connect Claude Code to a server at `https://mcp.example.com` in `oauth`
 mode, with a client ID you registered at your identity provider:
