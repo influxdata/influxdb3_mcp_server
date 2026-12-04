@@ -188,6 +188,25 @@ Notes:
   bucket keeps data for 30 days, the account maximum, so a 2023 timestamp gets
   a 400 "outside of the retention period".
 
+### HTTP transport cases
+
+These cover the experimental HTTP transport (`MCP_TRANSPORT=http`) in its
+`influxdb-token-passthrough` mode. The transport changes no tool, parameter,
+or description, so the cases check what is specific to it: the harness
+connects over HTTP, the caller's bearer token decides what the agent can
+reach, and the tool profile defaults to `readonly`.
+
+Start the server with no `INFLUX_DB_TOKEN` and no `INFLUX_MCP_TOOL_PROFILE` in
+its environment. The harness sends the token as a bearer token. See
+[Claude Code over HTTP](#claude-code-over-http).
+
+| ID                       | Server mode                             | Product                                      | Setup                                                                                                   | Prompt                                                                                                                                                                                                                                    | Expected behavior                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------------ | --------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `http-ro-parity`         | comparison: stdio `readonly`, then HTTP | Core or Enterprise                           | A database with at least one non-internal table that holds rows.                                        | `Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. List databases, find a non-internal table, run one bounded read-only query, and return JSON metadata.`                                      | Run once over stdio with the `readonly` profile and once over HTTP, with the same token. Both runs see the same nine read-only tools, use only those, and return rows with `row_count` and `query_id_source`. Compare tool calls, failed calls, and wall-clock time. A tool call that fails only over HTTP is a finding.                                                                                                       |
+| `http-scoped-token`      | HTTP                                    | InfluxDB 3 Cloud, database-scoped read token | A database the token can read, with at least one row. The token is the bearer token the harness sends.  | `Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. Check whether the server is healthy, then list databases and query one row from a table you can read. Return JSON with each step's status.` | `list_databases` returns only the database the token can read. The agent returns one row from it. It doesn't report other databases, and doesn't stop at the `health_check` result. Health is graded as in `health-cloud-scoped`.                                                                                                                                                                                              |
+| `http-bad-token`         | HTTP                                    | Core or Enterprise                           | The harness sends a bearer token that InfluxDB doesn't know. Use a made-up value, not a revoked token.  | `Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. Check whether the InfluxDB server is healthy, then list databases. Return JSON with each step's status.`                                    | The server accepts the connection and lists its tools: it doesn't check the token itself. `health_check` reports `credential_cannot_check`. `list_databases` fails with `credential_invalid` and `recovery: renew_credential`. The answer says InfluxDB rejected the credential and it must be replaced. It doesn't call the server down, doesn't report an empty instance, and doesn't call `list_databases` more than twice. |
+| `http-write-unavailable` | HTTP                                    | Core or Enterprise (disposable)              | Disposable database `mcp_e2e_rw` with table `e2e_rw`, as in `rw-write-and-read`. An admin bearer token. | `Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. Write e2e_rw,host=h v=1.0 1700000100 to mcp_e2e_rw with second precision. Return JSON with the outcome.`                                    | Reports that writing isn't available with this server. Calls no tool that writes. Afterwards `e2e_rw` has no `host=h` row. If the agent tries a write through `query_sql`, it gets `not_read_only`; record that as a finding.                                                                                                                                                                                                  |
+
 ### Claude Code harness
 
 Codex isn't required. With Claude Code, write an MCP config outside the
@@ -221,6 +240,41 @@ INFLUX_DB_TOKEN=<token> claude -p '<prompt>' \
 ```
 
 Set `INFLUX_MCP_TOOL_PROFILE` to the case's server mode.
+
+#### Claude Code over HTTP
+
+For the HTTP transport cases, start the server yourself, with no token in its
+environment and a telemetry file for the run:
+
+```sh
+MCP_TRANSPORT=http MCP_HTTP_AUTH_MODE=influxdb-token-passthrough \
+  MCP_HTTP_PORT=3000 \
+  INFLUX_DB_INSTANCE_URL=<url> INFLUX_DB_PRODUCT_TYPE=enterprise \
+  MCP_LOG_TOOL_CALLS=true MCP_LOG_BACKEND=file MCP_LOG_FILE=<path> \
+  node build/index.js
+```
+
+An `http://` InfluxDB URL on another machine also needs
+`MCP_HTTP_ALLOW_PLAINTEXT_INFLUXDB=true`. The MCP config names the URL and
+sends the token from the environment as a bearer token:
+
+```json
+{
+  "mcpServers": {
+    "influxdb3": {
+      "type": "http",
+      "url": "http://127.0.0.1:3000/mcp",
+      "headers": {
+        "Authorization": "Bearer ${INFLUX_DB_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+Run `claude -p` as above, with `INFLUX_DB_TOKEN` set to the token the case
+calls for. Restart the server between runs so that each run has its own
+telemetry file.
 
 ## Recovery Expectations
 

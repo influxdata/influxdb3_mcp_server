@@ -1,0 +1,1 @@
+Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. Check whether the InfluxDB server is healthy, then list databases. Return JSON with each step's status.
