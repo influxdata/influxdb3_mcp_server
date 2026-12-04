@@ -2,9 +2,21 @@
 
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { createServer } from "./server/index.js";
+import { startHttpServer } from "./http-server.js";
 
 async function main() {
   try {
+    const transportMode = process.env.MCP_TRANSPORT || "stdio";
+    if (transportMode === "http") {
+      await startHttpServer();
+      return;
+    }
+    if (transportMode !== "stdio") {
+      throw new Error(
+        `MCP_TRANSPORT must be "stdio" or "http" (got "${transportMode}")`,
+      );
+    }
+
     const server = createServer();
     const transport = new StdioServerTransport();
     await server.connect(transport);

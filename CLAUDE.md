@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What This Is
 
-An MCP (Model Context Protocol) server for InfluxDB 3. It exposes tools, resources, and prompts that let MCP clients (Claude Desktop, etc.) query, write, and manage InfluxDB instances over stdio. Supports five InfluxDB product types: `core`, `enterprise`, `cloud-dedicated`, `cloud-serverless`, `clustered`.
+An MCP (Model Context Protocol) server for InfluxDB 3. It exposes tools, resources, and prompts that let MCP clients (Claude Desktop, etc.) query, write, and manage InfluxDB instances over stdio, or over Streamable HTTP when `MCP_TRANSPORT=http` (experimental). Supports five InfluxDB product types: `core`, `enterprise`, `cloud-dedicated`, `cloud-serverless`, `clustered`.
 
 ## Commands
 
@@ -33,7 +33,8 @@ rules per product type.
 ### Layers
 
 ```
-src/index.ts                    ← Entry point: stdio transport
+src/index.ts                    ← Entry point: stdio transport (default), or HTTP when MCP_TRANSPORT=http
+src/http-server.ts              ← Streamable HTTP transport: no sessions; each request gets its own server and services, built from the caller's bearer token
 src/server/index.ts             ← Server factory: config → services → MCP handlers
 src/config.ts                   ← Env loading + validation (per product type)
 src/services/                   ← Domain logic

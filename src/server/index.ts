@@ -5,7 +5,7 @@ import type {
   ListToolsResult,
 } from "@modelcontextprotocol/server";
 
-import { loadConfig, validateConfig } from "../config.js";
+import { loadConfig, McpServerConfig, validateConfig } from "../config.js";
 import { InfluxDBMasterService } from "../services/influxdb-master.service.js";
 import { createTools, McpTool } from "../tools/index.js";
 import { createResources } from "../resources/index.js";
@@ -75,7 +75,20 @@ function describeIssuesWithoutSubmittedValues(
 }
 
 export function createServer(): Server {
-  const config = loadConfig();
+  const { server, summary } = createServerWithConfig(loadConfig());
+  console.warn(`[MCP] Server initialized with ${summary}`);
+  return server;
+}
+
+/**
+ * Build a server and its InfluxDB services from an explicit configuration.
+ * The HTTP transport calls this once per request, so it logs nothing itself.
+ */
+export function createServerWithConfig(config: McpServerConfig): {
+  server: Server;
+  influxService: InfluxDBMasterService;
+  summary: string;
+} {
   validateConfig(config);
 
   const influxService = new InfluxDBMasterService(config);
@@ -208,9 +221,9 @@ export function createServer(): Server {
     return {};
   });
 
-  console.warn(
-    `[MCP] Server initialized with ${tools.length} tools, ${resources.length} resources, ${prompts.length} prompts`,
-  );
-
-  return server;
+  return {
+    server,
+    influxService,
+    summary: `${tools.length} tools, ${resources.length} resources, ${prompts.length} prompts`,
+  };
 }
