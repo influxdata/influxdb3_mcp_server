@@ -15,12 +15,10 @@ export interface ToolTelemetryEvent {
   cap_source?: "server_bound" | "query_limit";
   success: boolean;
   error_code?: string;
-  /** Who made the call, when the transport verified it (HTTP oauth mode). */
   caller_sub?: string;
   caller_client_id?: string;
 }
 
-/** The verified caller of the request being served, if the transport has one. */
 export interface ToolCaller {
   subject?: string;
   clientId?: string;
@@ -28,7 +26,6 @@ export interface ToolCaller {
 
 const toolCaller = new AsyncLocalStorage<ToolCaller>();
 
-/** Run `fn` so that tool calls made inside it are logged with this caller. */
 export function runWithToolCaller<T>(caller: ToolCaller, fn: () => T): T {
   return toolCaller.run(caller, fn);
 }

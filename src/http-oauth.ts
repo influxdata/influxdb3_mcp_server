@@ -1,22 +1,3 @@
-/**
- * OAuth sign-in for the HTTP transport (MCP_HTTP_AUTH_MODE=oauth).
- *
- * In this mode the server is an OAuth 2.1 resource server, as the MCP
- * authorization specification describes. Callers sign in with the operator's
- * identity provider and present the access token it issued for this server.
- * The server checks every token on every request: its signature against the
- * identity provider's published keys, its issuer, its expiry, its audience
- * (it must have been issued for this server), and any required scopes.
- *
- * The caller's token is never sent to InfluxDB. InfluxDB is reached with the
- * token in the server's own environment, so every signed-in caller has that
- * token's permissions.
- *
- * The server is not an identity provider: it issues no tokens and has no
- * sign-in pages. It publishes one document, the protected resource metadata
- * (RFC 9728), that tells clients which identity provider to use.
- */
-
 import { createRemoteJWKSet, errors as joseErrors, jwtVerify } from "jose";
 import type { JWTPayload } from "jose";
 import {
@@ -31,17 +12,11 @@ import type {
   OAuthTokenVerifier,
 } from "@modelcontextprotocol/server";
 
-/** Callers sign in with an identity provider; the server holds the InfluxDB token. */
 export const OAUTH_AUTH_MODE = "oauth";
 
 const PROTECTED_RESOURCE_PATH = "/.well-known/oauth-protected-resource";
 
-/**
- * Signature algorithms a token may use. All are asymmetric: the server only
- * ever holds the identity provider's public keys. "none" and the shared-secret
- * HS* family are refused.
- */
-const ACCEPTED_ALGORITHMS = [
+const ACCEPTED_PUBLIC_KEY_ALGORITHMS = [
   "RS256",
   "RS384",
   "RS512",
@@ -55,23 +30,13 @@ const ACCEPTED_ALGORITHMS = [
 ];
 
 const IDENTITY_PROVIDER_TIMEOUT_MS = 5000;
-/** After a failed key lookup, wait this long before asking the provider again. */
-const KEY_LOOKUP_RETRY_MS = 10_000;
-/** Print the same operator hint at most this often. */
-const HINT_INTERVAL_MS = 60_000;
-/**
- * Allowed difference between this server's clock and the identity provider's
- * when checking a token's "not before" time. Expiry is still enforced to the
- * second by the SDK's bearer check.
- */
-const CLOCK_TOLERANCE_SECONDS = 30;
+const ISSUER_DISCOVERY_RETRY_MS = 10_000;
+const MIN_OPERATOR_HINT_INTERVAL_MS = 60_000;
+const JWT_CLOCK_TOLERANCE_SECONDS = 30;
 
 export interface OAuthSettings {
-  /** The identity provider's issuer identifier, exactly as it publishes it. */
   issuer: string;
-  /** This server's own URL: the audience a token must have been issued for. */
   resource: URL;
-  /** Scopes every token must carry. Empty means no scope is required. */
   requiredScopes: string[];
 }
 
@@ -88,7 +53,6 @@ function parseUrl(value: string): URL | undefined {
   }
 }
 
-/** Read and check the OAuth settings. Throws one error listing every problem. */
 export function loadOAuthSettings(
   env: Record<string, string | undefined> = process.env,
 ): OAuthSettings {
@@ -147,10 +111,6 @@ export function loadOAuthSettings(
   };
 }
 
-/**
- * Where an identity provider may publish its metadata, in the order the MCP
- * authorization specification tells clients to try them.
- */
 export function issuerMetadataUrls(issuer: string): string[] {
   const { origin, pathname } = new URL(issuer);
   const path = pathname.replace(/\/+$/, "");
@@ -167,18 +127,12 @@ export function issuerMetadataUrls(issuer: string): string[] {
   ];
 }
 
-/** The identity provider answered, but not as the configured issuer. */
 class IssuerConfigurationError extends Error {}
 
-/**
- * Ask the identity provider where its signing keys are. The provider's
- * metadata must name the configured issuer exactly; otherwise a different
- * provider could be answering at that address.
- */
 async function discoverKeysUrl(issuer: string): Promise<URL> {
   const tried: string[] = [];
   for (const url of issuerMetadataUrls(issuer)) {
-    let metadata: any;
+    let metadata: { issuer?: unknown; jwks_uri?: unknown } | null;
     try {
       const response = await fetch(url, {
         headers: { accept: "application/json" },
@@ -198,7 +152,6 @@ async function discoverKeysUrl(issuer: string): Promise<URL> {
     }
 
     if (typeof metadata?.issuer !== "string") {
-      // Not a metadata document: a gateway may answer any path with JSON.
       tried.push(`${url} (no issuer in the document)`);
       continue;
     }
@@ -227,34 +180,34 @@ async function discoverKeysUrl(issuer: string): Promise<URL> {
   );
 }
 
-type IssuerKeys = ReturnType<typeof createRemoteJWKSet>;
+type SigningKeyResolver = ReturnType<typeof createRemoteJWKSet>;
 
-/**
- * The identity provider's signing keys, found once and then kept. The key
- * set itself refreshes when a token names a key it has not seen, which is how
- * key rotation at the provider is picked up.
- */
-function createIssuerKeyLookup(issuer: string): () => Promise<IssuerKeys> {
-  let keys: IssuerKeys | undefined;
-  let pending: Promise<IssuerKeys> | undefined;
+function createIssuerKeyResolverLookup(
+  issuer: string,
+): () => Promise<SigningKeyResolver> {
+  let resolver: SigningKeyResolver | undefined;
+  let pending: Promise<SigningKeyResolver> | undefined;
   let lastFailure: { at: number; error: unknown } | undefined;
 
   return () => {
-    if (keys) {
-      return Promise.resolve(keys);
+    if (resolver) {
+      return Promise.resolve(resolver);
     }
     if (pending) {
       return pending;
     }
-    if (lastFailure && Date.now() - lastFailure.at < KEY_LOOKUP_RETRY_MS) {
+    if (
+      lastFailure &&
+      Date.now() - lastFailure.at < ISSUER_DISCOVERY_RETRY_MS
+    ) {
       return Promise.reject(lastFailure.error);
     }
     pending = discoverKeysUrl(issuer)
       .then((keysUrl) => {
-        keys = createRemoteJWKSet(keysUrl, {
+        resolver = createRemoteJWKSet(keysUrl, {
           timeoutDuration: IDENTITY_PROVIDER_TIMEOUT_MS,
         });
-        return keys;
+        return resolver;
       })
       .catch((error: unknown) => {
         lastFailure = { at: Date.now(), error };
@@ -267,25 +220,18 @@ function createIssuerKeyLookup(issuer: string): () => Promise<IssuerKeys> {
   };
 }
 
-/** The token is not the problem: the provider's keys could not be fetched. */
-export class IdentityProviderUnavailableError extends Error {}
+class IdentityProviderUnavailableError extends Error {}
 
 function withoutTrailingSlash(value: string): string {
   return value.endsWith("/") ? value.slice(0, -1) : value;
 }
 
-/**
- * The audience values that mean "this server": its URL with and without one
- * trailing slash. The SDK compares resources the same way.
- */
 function acceptedAudiences(resource: URL): string[] {
   const bare = withoutTrailingSlash(resource.href);
   return [bare, `${bare}/`];
 }
 
 function scopesOf(payload: JWTPayload): string[] {
-  // "scope" is a space-separated string (RFC 9068). Some providers send
-  // "scp" instead, as a string or a list.
   const raw = payload.scope ?? payload.scp;
   if (typeof raw === "string") {
     return raw.split(" ").filter(Boolean);
@@ -305,7 +251,10 @@ function createHintLog(): (key: string, message: string) => void {
   const lastPrinted = new Map<string, number>();
   return (key, message) => {
     const now = Date.now();
-    if (now - (lastPrinted.get(key) ?? -Infinity) < HINT_INTERVAL_MS) {
+    if (
+      now - (lastPrinted.get(key) ?? -Infinity) <
+      MIN_OPERATOR_HINT_INTERVAL_MS
+    ) {
       return;
     }
     lastPrinted.set(key, now);
@@ -317,26 +266,18 @@ function invalidToken(description: string): OAuthError {
   return new OAuthError(OAuthErrorCode.InvalidToken, description);
 }
 
-/**
- * Checks access tokens for the SDK's bearer helpers. A token that fails any
- * check is refused with `invalid_token`; the operator hints explain the two
- * failures that usually mean the identity provider is set up differently
- * from this server. Hints never include the token.
- */
-export function createAccessTokenVerifier(
+function createAccessTokenVerifier(
   settings: OAuthSettings,
-  issuerKeys: () => Promise<IssuerKeys> = createIssuerKeyLookup(
-    settings.issuer,
-  ),
+  getSigningKeyResolver: () => Promise<SigningKeyResolver>,
 ): OAuthTokenVerifier {
   const audiences = acceptedAudiences(settings.resource);
   const hint = createHintLog();
 
   return {
     async verifyAccessToken(token: string): Promise<AuthInfo> {
-      let keys: IssuerKeys;
+      let resolveSigningKey: SigningKeyResolver;
       try {
-        keys = await issuerKeys();
+        resolveSigningKey = await getSigningKeyResolver();
       } catch (error) {
         throw new IdentityProviderUnavailableError(
           error instanceof Error ? error.message : String(error),
@@ -345,20 +286,18 @@ export function createAccessTokenVerifier(
 
       let payload: JWTPayload;
       try {
-        ({ payload } = await jwtVerify(token, keys, {
+        ({ payload } = await jwtVerify(token, resolveSigningKey, {
           issuer: settings.issuer,
           audience: audiences,
-          algorithms: ACCEPTED_ALGORITHMS,
+          algorithms: ACCEPTED_PUBLIC_KEY_ALGORITHMS,
           requiredClaims: ["exp"],
-          clockTolerance: CLOCK_TOLERANCE_SECONDS,
+          clockTolerance: JWT_CLOCK_TOLERANCE_SECONDS,
         }));
       } catch (error) {
         if (error instanceof joseErrors.JWTExpired) {
           throw invalidToken("Token has expired");
         }
         if (error instanceof joseErrors.JWTClaimValidationFailed) {
-          // The signature was already verified, so these claims come from
-          // the configured identity provider.
           if (error.claim === "aud") {
             hint(
               "audience",
@@ -398,8 +337,6 @@ export function createAccessTokenVerifier(
           !(error instanceof joseErrors.JOSEError) ||
           error.code === "ERR_JOSE_GENERIC"
         ) {
-          // The keys could not be fetched: a network failure or a non-200
-          // answer from the provider's key endpoint.
           throw new IdentityProviderUnavailableError(
             error instanceof Error ? error.message : String(error),
           );
@@ -428,8 +365,7 @@ export function createAccessTokenVerifier(
   };
 }
 
-/** The RFC 9728 document that tells clients where to sign in. */
-export function protectedResourceMetadata(
+function protectedResourceMetadata(
   settings: OAuthSettings,
 ): Record<string, unknown> {
   return {
@@ -443,8 +379,7 @@ export function protectedResourceMetadata(
   };
 }
 
-/** The HTTP answer that refuses a request. */
-export interface OAuthRefusal {
+interface OAuthRefusal {
   status: number;
   headers: Record<string, string>;
   body: string;
@@ -462,25 +397,21 @@ async function refusal(response: {
   };
 }
 
-export interface OAuthGate {
+interface OAuthGate {
   settings: OAuthSettings;
-  /** Request paths that answer with the protected resource metadata. */
-  metadataPaths: Set<string>;
-  metadata: Record<string, unknown>;
-  /**
-   * Check a request's Authorization header. Resolves to the verified caller,
-   * or to the HTTP answer that refuses the request.
-   */
+  metadataForPath(path: string): Record<string, unknown> | undefined;
   authenticate(
     authorizationHeader: string | undefined,
-  ): Promise<{ caller: AuthInfo } | { refusal: OAuthRefusal }>;
-  /** Look up the identity provider's keys now, so a mistake shows at startup. */
-  warmUp(): Promise<void>;
+  ): Promise<
+    | { caller: AuthInfo; identity: { subject?: string; clientId: string } }
+    | { refusal: OAuthRefusal }
+  >;
+  checkIssuerMetadata(): Promise<void>;
 }
 
 export function createOAuthGate(settings: OAuthSettings): OAuthGate {
-  const issuerKeys = createIssuerKeyLookup(settings.issuer);
-  const verifier = createAccessTokenVerifier(settings, issuerKeys);
+  const getSigningKeyResolver = createIssuerKeyResolverLookup(settings.issuer);
+  const verifier = createAccessTokenVerifier(settings, getSigningKeyResolver);
   const resourceMetadataUrl = getOAuthProtectedResourceMetadataUrl(
     settings.resource,
   );
@@ -490,19 +421,18 @@ export function createOAuthGate(settings: OAuthSettings): OAuthGate {
   };
   const hint = createHintLog();
 
-  // RFC 9728 puts the document under the well-known prefix followed by the
-  // resource's own path. Clients fall back to the bare prefix, and a proxy
-  // may publish this server under another path than the local /mcp.
   const metadataPaths = new Set([
     PROTECTED_RESOURCE_PATH,
     `${PROTECTED_RESOURCE_PATH}/mcp`,
     new URL(resourceMetadataUrl).pathname,
   ]);
+  const metadata = protectedResourceMetadata(settings);
 
   return {
     settings,
-    metadataPaths,
-    metadata: protectedResourceMetadata(settings),
+    metadataForPath(path) {
+      return metadataPaths.has(path) ? metadata : undefined;
+    },
 
     async authenticate(authorizationHeader) {
       try {
@@ -511,7 +441,14 @@ export function createOAuthGate(settings: OAuthSettings): OAuthGate {
           expectedResource: settings.resource,
           ...challenge,
         });
-        return { caller };
+        const subject = caller.extra?.subject;
+        return {
+          caller,
+          identity: {
+            subject: typeof subject === "string" ? subject : undefined,
+            clientId: caller.clientId,
+          },
+        };
       } catch (error) {
         if (error instanceof IdentityProviderUnavailableError) {
           hint(
@@ -539,9 +476,9 @@ export function createOAuthGate(settings: OAuthSettings): OAuthGate {
       }
     },
 
-    async warmUp() {
+    async checkIssuerMetadata() {
       try {
-        await issuerKeys();
+        await getSigningKeyResolver();
       } catch (error) {
         if (error instanceof IssuerConfigurationError) {
           throw error;

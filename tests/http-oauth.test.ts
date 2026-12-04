@@ -7,12 +7,13 @@ import {
   it,
   vi,
 } from "vitest";
-import { ChildProcess, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, Server } from "node:http";
 import { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { exportJWK, generateKeyPair, SignJWT, UnsecuredJWT } from "jose";
 import {
   Client,
@@ -59,8 +60,7 @@ interface RecordingInfluxDB {
   close: () => Promise<void>;
 }
 
-/** Answers every request with a healthy reply and records its credential. */
-async function startRecordingInfluxDB(): Promise<RecordingInfluxDB> {
+async function startInfluxHealthStub(): Promise<RecordingInfluxDB> {
   const authorizationHeaders: string[] = [];
   const server = createServer((req, res) => {
     authorizationHeaders.push(req.headers.authorization ?? "");
@@ -81,45 +81,29 @@ async function startRecordingInfluxDB(): Promise<RecordingInfluxDB> {
 }
 
 interface TokenOptions {
-  /** Sign with this key instead of the issuer's. */
-  key?: SigningKey;
+  signingKey?: SigningKey;
   kid?: string;
-  /** Seconds from now; null leaves the claim out. */
-  expiresIn?: number | null;
+  expiresInSeconds?: number | null;
 }
 
 interface TestIssuer {
   issuer: string;
-  /** Paths requested, in order. */
-  requests: string[];
-  /** While false, every request is answered with HTTP 500. */
+  requestedPaths: string[];
   setAvailable: (available: boolean) => void;
-  /** An access token for `resource`, with `claims` laid over the defaults. */
   token: (
     resource: string,
     claims?: Record<string, unknown>,
     options?: TokenOptions,
   ) => Promise<string>;
-  /** The `resource` parameter of each authorization and token request. */
-  resourceParameters: (string | null)[];
+  requestedResources: (string | null)[];
   close: () => Promise<void>;
 }
 
-/**
- * A local identity provider: metadata, signing keys, and enough of the
- * authorization code flow (with PKCE) for an MCP client to sign in. Like
- * Auth0 with its Resource Parameter Compatibility Profile, it issues the
- * token for the `resource` the client asked for.
- */
-async function startTestIssuer(
+async function startOAuthIssuerFixture(
   options: {
-    /** Issuer path, as Keycloak realms have. */
-    path?: string;
-    /** Where the metadata document is served. Defaults to the first place clients look. */
+    issuerPath?: string;
     metadataPath?: string;
-    /** What the metadata calls the issuer, when it should differ. */
     advertisedIssuer?: (issuer: string) => string;
-    /** A path answered with `{}`, as a gateway in front of the provider might. */
     emptyDocumentAt?: string;
   } = {},
 ): Promise<TestIssuer> {
@@ -131,13 +115,13 @@ async function startTestIssuer(
 
   let issuer = "";
   let available = true;
-  const requests: string[] = [];
-  const resourceParameters: (string | null)[] = [];
+  const requestedPaths: string[] = [];
+  const requestedResources: (string | null)[] = [];
   const codes = new Map<
     string,
     { challenge: string; resource: string; scope: string }
   >();
-  const issuerPath = options.path ?? "";
+  const issuerPath = options.issuerPath ?? "";
   const metadataPath =
     options.metadataPath ??
     `/.well-known/oauth-authorization-server${issuerPath}`;
@@ -156,17 +140,17 @@ async function startTestIssuer(
     })
       .setProtectedHeader({ alg: "RS256", kid: tokenOptions.kid ?? kid })
       .setIssuedAt();
-    if (tokenOptions.expiresIn !== null) {
+    if (tokenOptions.expiresInSeconds !== null) {
       jwt.setExpirationTime(
-        Math.floor(Date.now() / 1000) + (tokenOptions.expiresIn ?? 300),
+        Math.floor(Date.now() / 1000) + (tokenOptions.expiresInSeconds ?? 300),
       );
     }
-    return jwt.sign(tokenOptions.key ?? privateKey);
+    return jwt.sign(tokenOptions.signingKey ?? privateKey);
   }
 
   const server = createServer((req, res) => {
     const url = new URL(req.url || "/", issuer);
-    requests.push(url.pathname);
+    requestedPaths.push(url.pathname);
     const json = (status: number, body: unknown) => {
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
@@ -196,7 +180,7 @@ async function startTestIssuer(
     }
     if (url.pathname === `${issuerPath}/authorize`) {
       const query = url.searchParams;
-      resourceParameters.push(query.get("resource"));
+      requestedResources.push(query.get("resource"));
       const code = randomUUID();
       codes.set(code, {
         challenge: query.get("code_challenge") ?? "",
@@ -215,7 +199,7 @@ async function startTestIssuer(
       req.on("data", (chunk: Buffer) => (body += chunk.toString("utf8")));
       req.on("end", () => {
         const form = new URLSearchParams(body);
-        resourceParameters.push(form.get("resource"));
+        requestedResources.push(form.get("resource"));
         const grant = codes.get(form.get("code") ?? "");
         const challenge = createHash("sha256")
           .update(form.get("code_verifier") ?? "")
@@ -241,12 +225,12 @@ async function startTestIssuer(
 
   return {
     issuer,
-    requests,
+    requestedPaths,
     setAvailable: (value) => {
       available = value;
     },
     token,
-    resourceParameters,
+    requestedResources,
     close: () => close(server),
   };
 }
@@ -265,11 +249,21 @@ function serverEnv(env: Record<string, string>): Record<string, string> {
 
 interface OAuthMcpServer {
   url: string;
-  /** The server's own URL, as configured in MCP_OAUTH_RESOURCE_URL. */
   resource: string;
   origin: string;
   stderr: () => string;
   stop: () => Promise<void>;
+}
+
+function spawnMcpInEmptyDirectory(env: Record<string, string>) {
+  const cwd = mkdtempSync(join(tmpdir(), "influxdb-mcp-oauth-"));
+  const child = spawn(process.execPath, [SERVER_PATH], {
+    cwd,
+    env: serverEnv(env),
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  child.once("close", () => rmSync(cwd, { recursive: true, force: true }));
+  return child;
 }
 
 async function startOAuthMcpServer(
@@ -278,22 +272,16 @@ async function startOAuthMcpServer(
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
   const resource = `${origin}/mcp`;
-  const child: ChildProcess = spawn("node", [SERVER_PATH], {
-    // A scratch working directory keeps a developer's .env out of the test.
-    cwd: tmpdir(),
-    env: serverEnv({
-      MCP_HTTP_PORT: String(port),
-      MCP_OAUTH_RESOURCE_URL: resource,
-      ...env,
-    }),
-    stdio: ["ignore", "ignore", "pipe"],
+  const child = spawnMcpInEmptyDirectory({
+    MCP_HTTP_PORT: String(port),
+    MCP_OAUTH_RESOURCE_URL: resource,
+    ...env,
   });
 
   let stderr = "";
   await new Promise<void>((found, failed) => {
     child.stderr!.on("data", (chunk: Buffer) => {
       stderr += chunk.toString("utf8");
-      // The OAuth line follows the "listening" line in the same startup.
       if (/\[MCP\] OAuth: accepting tokens/.test(stderr)) found();
     });
     child.once("exit", (code) =>
@@ -320,11 +308,7 @@ async function startOAuthMcpServer(
 async function runUntilExit(
   env: Record<string, string>,
 ): Promise<{ code: number | null; stderr: string }> {
-  const child = spawn("node", [SERVER_PATH], {
-    cwd: tmpdir(),
-    env: serverEnv({ MCP_HTTP_PORT: "0", ...env }),
-    stdio: ["ignore", "ignore", "pipe"],
-  });
+  const child = spawnMcpInEmptyDirectory({ MCP_HTTP_PORT: "0", ...env });
   let stderr = "";
   child.stderr!.on("data", (chunk: Buffer) => {
     stderr += chunk.toString("utf8");
@@ -337,7 +321,6 @@ async function runUntilExit(
 
 const LIST_TOOLS = { jsonrpc: "2.0", id: 2, method: "tools/list" };
 
-/** A tools/list request, with the given bearer token if any. */
 function listTools(url: string, token?: string): ReturnType<typeof fetch> {
   return fetch(url, {
     method: "POST",
@@ -350,8 +333,7 @@ function listTools(url: string, token?: string): ReturnType<typeof fetch> {
   });
 }
 
-/** The JSON-RPC message of a reply, sent as JSON or as one SSE event. */
-async function rpcMessage(response: Awaited<ReturnType<typeof fetch>>) {
+async function readJsonRpcReply(response: Awaited<ReturnType<typeof fetch>>) {
   const text = await response.text();
   if (response.headers.get("content-type")?.includes("text/event-stream")) {
     const data = text
@@ -390,21 +372,23 @@ describe("HTTP transport in oauth mode", () => {
   let issuer: TestIssuer;
   let influx: RecordingInfluxDB;
   let mcp: OAuthMcpServer;
-  /** Every token sent to the server, to check none is logged or forwarded. */
-  const sentTokens: string[] = [];
 
-  async function token(
+  function token(
     claims?: Record<string, unknown>,
     options?: TokenOptions,
   ): Promise<string> {
-    const value = await issuer.token(mcp.resource, claims, options);
-    sentTokens.push(value);
-    return value;
+    return issuer.token(mcp.resource, claims, options);
+  }
+
+  function expectCredentialsRedacted(accessToken: string): void {
+    const log = mcp.stderr();
+    expect(log).not.toContain(accessToken);
+    expect(log).not.toContain(ENV_TOKEN);
   }
 
   beforeAll(async () => {
-    issuer = await startTestIssuer();
-    influx = await startRecordingInfluxDB();
+    issuer = await startOAuthIssuerFixture();
+    influx = await startInfluxHealthStub();
     mcp = await startOAuthMcpServer({
       MCP_OAUTH_ISSUER: issuer.issuer,
       INFLUX_DB_INSTANCE_URL: influx.url,
@@ -461,12 +445,12 @@ describe("HTTP transport in oauth mode", () => {
     const refused: [string, () => Promise<string>, string][] = [
       [
         "an expired token",
-        () => token({}, { expiresIn: -60 }),
+        () => token({}, { expiresInSeconds: -60 }),
         "Token has expired",
       ],
       [
         "a token with no expiry",
-        () => token({}, { expiresIn: null }),
+        () => token({}, { expiresInSeconds: null }),
         'Token failed the "exp" check',
       ],
       [
@@ -496,13 +480,16 @@ describe("HTTP transport in oauth mode", () => {
       ],
       [
         "a token signed by another key under the same key ID",
-        async () => token({}, { key: (await otherKey).privateKey }),
+        async () => token({}, { signingKey: (await otherKey).privateKey }),
         "Token signature could not be verified",
       ],
       [
         "a token signed by a key the issuer does not publish",
         async () =>
-          token({}, { key: (await otherKey).privateKey, kid: "unknown" }),
+          token(
+            {},
+            { signingKey: (await otherKey).privateKey, kid: "unknown" },
+          ),
         "Token signature could not be verified",
       ],
       [
@@ -516,7 +503,6 @@ describe("HTTP transport in oauth mode", () => {
             .setProtectedHeader({ alg: "HS256" })
             .setExpirationTime("5m")
             .sign(Buffer.from("a-shared-secret-of-enough-bytes!"));
-          sentTokens.push(value);
           return value;
         },
         "Token signing algorithm is not accepted",
@@ -531,7 +517,6 @@ describe("HTTP transport in oauth mode", () => {
           })
             .setExpirationTime("5m")
             .encode();
-          sentTokens.push(value);
           return value;
         },
         "",
@@ -544,7 +529,8 @@ describe("HTTP transport in oauth mode", () => {
     ];
 
     it.each(refused)("refuses %s", async (_name, makeToken, description) => {
-      const response = await listTools(mcp.url, await makeToken());
+      const accessToken = await makeToken();
+      const response = await listTools(mcp.url, accessToken);
 
       expect(response.status).toBe(401);
       expect(response.headers.get("www-authenticate")).toContain(
@@ -555,6 +541,7 @@ describe("HTTP transport in oauth mode", () => {
       if (description) {
         expect(body.error_description).toBe(description);
       }
+      expectCredentialsRedacted(accessToken);
     });
 
     it("tells the operator how to fix the two identity provider mismatches", async () => {
@@ -578,15 +565,17 @@ describe("HTTP transport in oauth mode", () => {
 
   describe("a request with a valid token", () => {
     it("is served, with the read-only tools by default", async () => {
-      const response = await listTools(mcp.url, await token());
+      const accessToken = await token();
+      const response = await listTools(mcp.url, accessToken);
 
       expect(response.status).toBe(200);
-      const names = (await rpcMessage(response)).result.tools.map(
+      const names = (await readJsonRpcReply(response)).result.tools.map(
         (tool: { name: string }) => tool.name,
       );
       expect(names).toContain("query_sql");
       expect(names).not.toContain("write_line_protocol");
       expect(names).not.toContain("create_database");
+      expectCredentialsRedacted(accessToken);
     });
 
     it.each([
@@ -607,9 +596,11 @@ describe("HTTP transport in oauth mode", () => {
         () => ({ nbf: Math.floor(Date.now() / 1000) + 5 }),
       ],
     ])("accepts a token issued for %s", async (_name, claims) => {
-      const response = await listTools(mcp.url, await token(claims()));
+      const accessToken = await token(claims());
+      const response = await listTools(mcp.url, accessToken);
 
       expect(response.status).toBe(200);
+      expectCredentialsRedacted(accessToken);
     });
 
     it.each([
@@ -619,7 +610,8 @@ describe("HTTP transport in oauth mode", () => {
       "reaches InfluxDB with the server's token, never the caller's, over %s",
       async (_name, mode, version) => {
         influx.authorizationHeaders.length = 0;
-        const client = await connect(mcp.url, await token(), mode);
+        const accessToken = await token();
+        const client = await connect(mcp.url, accessToken, mode);
 
         expect(client.getNegotiatedProtocolVersion()).toBe(version);
         const result = await client.callTool({
@@ -632,6 +624,7 @@ describe("HTTP transport in oauth mode", () => {
         expect(new Set(influx.authorizationHeaders)).toEqual(
           new Set([`Bearer ${ENV_TOKEN}`]),
         );
+        expectCredentialsRedacted(accessToken);
       },
     );
   });
@@ -644,14 +637,6 @@ describe("HTTP transport in oauth mode", () => {
       `${mcp.origin}/.well-known/oauth-protected-resource/mcp`,
     );
     expect(metadata.status).toBe(200);
-  });
-
-  it("never writes a caller's token to its log", () => {
-    expect(sentTokens.length).toBeGreaterThan(10);
-    for (const value of sentTokens) {
-      expect(mcp.stderr()).not.toContain(value);
-    }
-    expect(mcp.stderr()).not.toContain(ENV_TOKEN);
   });
 });
 
@@ -690,8 +675,8 @@ describe("HTTP transport in oauth mode: signing in with an MCP client", () => {
   }
 
   it("lets the SDK client find the identity provider, sign in, and call a tool", async () => {
-    const issuer = await startTestIssuer();
-    const influx = await startRecordingInfluxDB();
+    const issuer = await startOAuthIssuerFixture();
+    const influx = await startInfluxHealthStub();
     const mcp = await startOAuthMcpServer({
       MCP_OAUTH_ISSUER: issuer.issuer,
       INFLUX_DB_INSTANCE_URL: influx.url,
@@ -701,8 +686,6 @@ describe("HTTP transport in oauth mode: signing in with an MCP client", () => {
       const first = new StreamableHTTPClientTransport(new URL(mcp.url), {
         authProvider: signIn,
       });
-      // No token yet: the server's challenge sends the client to the
-      // identity provider, and the client asks to open the sign-in page.
       await expect(
         new Client({ name: "oauth-test-client", version: "1.0.0" }).connect(
           first,
@@ -712,7 +695,6 @@ describe("HTTP transport in oauth mode: signing in with an MCP client", () => {
         new URL(issuer.issuer).origin,
       );
 
-      // Stand in for the browser: follow the sign-in page's redirect back.
       const page = await fetch(signIn.authorizationUrl!, {
         redirect: "manual",
       });
@@ -735,8 +717,7 @@ describe("HTTP transport in oauth mode: signing in with an MCP client", () => {
       });
 
       expect(result.isError).not.toBe(true);
-      // The client asked the identity provider for a token for this server.
-      expect(issuer.resourceParameters).toEqual([mcp.resource, mcp.resource]);
+      expect(issuer.requestedResources).toEqual([mcp.resource, mcp.resource]);
       expect(new Set(influx.authorizationHeaders)).toEqual(
         new Set([`Bearer ${ENV_TOKEN}`]),
       );
@@ -760,9 +741,9 @@ describe("HTTP transport in oauth mode: settings", () => {
 
   async function start(
     env: Record<string, string> = {},
-    issuerOptions: Parameters<typeof startTestIssuer>[0] = {},
+    issuerOptions: Parameters<typeof startOAuthIssuerFixture>[0] = {},
   ) {
-    const issuer = await startTestIssuer(issuerOptions);
+    const issuer = await startOAuthIssuerFixture(issuerOptions);
     started.push(issuer);
     const mcp = await startOAuthMcpServer({
       MCP_OAUTH_ISSUER: issuer.issuer,
@@ -823,7 +804,7 @@ describe("HTTP transport in oauth mode: settings", () => {
     });
 
     const response = await listTools(mcp.url, await issuer.token(mcp.resource));
-    const names = (await rpcMessage(response)).result.tools.map(
+    const names = (await readJsonRpcReply(response)).result.tools.map(
       (tool: { name: string }) => tool.name,
     );
 
@@ -906,8 +887,6 @@ describe("HTTP transport in oauth mode: settings", () => {
   });
 
   it("looks past a document that is not issuer metadata", async () => {
-    // A gateway that answers unknown paths with JSON must not hide the
-    // provider's real metadata at a later address.
     const { issuer, mcp } = await start(
       {},
       {
@@ -919,14 +898,13 @@ describe("HTTP transport in oauth mode: settings", () => {
     const response = await listTools(mcp.url, await issuer.token(mcp.resource));
 
     expect(response.status).toBe(200);
-    expect(issuer.requests.slice(0, 2)).toEqual([
+    expect(issuer.requestedPaths.slice(0, 2)).toEqual([
       "/.well-known/oauth-authorization-server",
       "/.well-known/openid-configuration",
     ]);
   });
 
   it("answers 503 when the provider's keys can't be fetched, and recovers", async () => {
-    // The provider answered at startup, then fails before any key is fetched.
     const { issuer, mcp } = await start();
     const token = await issuer.token(mcp.resource);
 
@@ -943,7 +921,7 @@ describe("HTTP transport in oauth mode: settings", () => {
     const { issuer, mcp } = await start(
       {},
       {
-        path: "/realms/test",
+        issuerPath: "/realms/test",
         metadataPath: "/realms/test/.well-known/openid-configuration",
       },
     );
@@ -951,7 +929,7 @@ describe("HTTP transport in oauth mode: settings", () => {
     const response = await listTools(mcp.url, await issuer.token(mcp.resource));
 
     expect(response.status).toBe(200);
-    expect(issuer.requests.slice(0, 3)).toEqual([
+    expect(issuer.requestedPaths.slice(0, 3)).toEqual([
       "/.well-known/oauth-authorization-server/realms/test",
       "/.well-known/openid-configuration/realms/test",
       "/realms/test/.well-known/openid-configuration",
@@ -963,7 +941,6 @@ describe("HTTP transport in oauth mode: settings", () => {
       MCP_OAUTH_RESOURCE_URL: "http://mcp.internal:3000/mcp",
     });
 
-    // The warning follows the line the helper waits for.
     await vi.waitFor(() =>
       expect(mcp.stderr()).toContain(
         "WARNING: MCP_OAUTH_RESOURCE_URL (http://mcp.internal:3000/mcp) is not https://",
@@ -982,7 +959,7 @@ describe("HTTP transport in oauth mode: settings", () => {
   });
 
   it("answers 503 while the identity provider is down, and recovers", async () => {
-    const issuer = await startTestIssuer();
+    const issuer = await startOAuthIssuerFixture();
     started.push(issuer);
     issuer.setAvailable(false);
     const mcp = await startOAuthMcpServer({
@@ -998,7 +975,6 @@ describe("HTTP transport in oauth mode: settings", () => {
     const down = await listTools(mcp.url, token);
     expect(down.status).toBe(503);
     expect((await down.json()).error).toBe("temporarily_unavailable");
-    // A caller with no token is still told where to sign in.
     expect((await listTools(mcp.url)).status).toBe(401);
 
     issuer.setAvailable(true);
@@ -1046,7 +1022,7 @@ describe("HTTP transport in oauth mode: settings", () => {
   });
 
   it("refuses to start when the identity provider answers as another issuer", async () => {
-    const issuer = await startTestIssuer({
+    const issuer = await startOAuthIssuerFixture({
       advertisedIssuer: (value) => `${value}/`,
     });
     started.push(issuer);
@@ -1123,7 +1099,7 @@ describe("plain-HTTP exposure check in oauth mode", () => {
       influxUrl: undefined,
       allowPlaintextListener: true,
       allowPlaintextInfluxdb: false,
-      callerCredential: "access tokens",
+      listenerCredentialLabel: "access tokens",
     });
 
     expect(result.errors).toEqual([]);
