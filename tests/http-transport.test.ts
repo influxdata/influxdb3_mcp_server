@@ -365,6 +365,14 @@ describe("Streamable HTTP transport", () => {
     expect(response.status).toBe(404);
   });
 
+  it("answers 400 to a request URL it can't parse, and keeps serving", async () => {
+    const response = await fetch(`${new URL(mcp.url).origin}//`);
+
+    expect(response.status).toBe(400);
+    const health = await fetch(new URL("/healthz", mcp.url));
+    expect(health.status).toBe(200);
+  });
+
   describe("without sessions", () => {
     it("issues no session ID on initialize", async () => {
       const response = await rpc(mcp.url, INITIALIZE, {
