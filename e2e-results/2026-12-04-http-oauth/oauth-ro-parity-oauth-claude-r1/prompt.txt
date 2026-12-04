@@ -1,0 +1,1 @@
+Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. List databases, then run one bounded read-only query that returns rows from the <table> table in the <database> database, and return JSON metadata.

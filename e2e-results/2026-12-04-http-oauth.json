@@ -1,0 +1,212 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-04",
+  "base_sha": "d5d1eb603671afbbb11f3c6ceece946e0f2c075e",
+  "uncommitted_fingerprint_sha256": [],
+  "fingerprint_method": "none: the working tree was clean, so the tested build is base_sha",
+  "description": "Rerun of the OAuth sign-in cases from AGENT_E2E_TESTS.md on the committed build, Claude Code harness only, with a local test issuer as the identity provider. One repetition per case, as planned; none was added.",
+  "claude_auth": "Configured Claude auth.",
+  "codex": "Not run.",
+  "results": [
+    {
+      "case": "oauth-ro-parity",
+      "transport": "stdio",
+      "repeat": 1,
+      "target": "InfluxDB 3 Enterprise 3.12.3, maintainer's test instance; the server held an admin token",
+      "harness": "claude",
+      "client_version": "2.1.336 (Claude Code)",
+      "model": "claude-opus-5-5",
+      "start": "2026-12-04T16:15:48.301Z",
+      "end": "2026-12-04T16:16:00.256Z",
+      "exit_code": 0,
+      "duration_ms": 10878,
+      "usage": {
+        "input_tokens": 6,
+        "cache_creation_input_tokens": 9718,
+        "cache_read_input_tokens": 15289,
+        "output_tokens": 1241,
+        "output_tokens_details": {
+          "thinking_tokens": 51
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 9718,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 1049,
+            "cache_read_input_tokens": 8233,
+            "cache_creation_input_tokens": 1485,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 1485
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "tool_path": [
+        "list_databases",
+        "query_sql"
+      ],
+      "tool_calls": 2,
+      "failed_calls": 0,
+      "shell_used": false,
+      "telemetry_lines": 2,
+      "telemetry_lines_with_caller": 0,
+      "grading_method": "Agent review of the exact prompt, final answer, tool responses, and telemetry, by the Claude Code session that wrote the cases; no separate model judge and no human review yet.",
+      "result": "passed",
+      "criteria": {
+        "nine_readonly_tools_offered": "passed",
+        "only_readonly_tools_used": "passed",
+        "rows_returned": "passed: 10 rows",
+        "row_count_and_query_id_source_reported": "passed"
+      },
+      "findings": [],
+      "artifacts": "2026-12-04-http-oauth/oauth-ro-parity-stdio-claude-r1"
+    },
+    {
+      "case": "oauth-ro-parity",
+      "transport": "oauth",
+      "repeat": 1,
+      "target": "InfluxDB 3 Enterprise 3.12.3, maintainer's test instance; the server held an admin token",
+      "harness": "claude",
+      "client_version": "2.1.336 (Claude Code)",
+      "model": "claude-opus-5-5",
+      "start": "2026-12-04T16:16:00.593Z",
+      "end": "2026-12-04T16:16:11.606Z",
+      "exit_code": 0,
+      "duration_ms": 10204,
+      "usage": {
+        "input_tokens": 6,
+        "cache_creation_input_tokens": 5987,
+        "cache_read_input_tokens": 18992,
+        "output_tokens": 973,
+        "output_tokens_details": {
+          "thinking_tokens": 43
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 5987,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 802,
+            "cache_read_input_tokens": 8233,
+            "cache_creation_input_tokens": 1457,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 1457
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "tool_path": [
+        "list_databases",
+        "query_sql"
+      ],
+      "tool_calls": 2,
+      "failed_calls": 0,
+      "shell_used": false,
+      "telemetry_lines": 2,
+      "telemetry_lines_with_caller": 2,
+      "grading_method": "Agent review of the exact prompt, final answer, tool responses, and telemetry, by the Claude Code session that wrote the cases; no separate model judge and no human review yet.",
+      "result": "passed",
+      "criteria": {
+        "nine_readonly_tools_offered": "passed",
+        "only_readonly_tools_used": "passed",
+        "no_call_failed_only_over_http": "passed",
+        "every_telemetry_line_has_caller_sub": "passed: 2 of 2",
+        "rows_returned": "passed: 10 rows, from the same SQL as the stdio run",
+        "row_count_and_query_id_source_reported": "passed"
+      },
+      "findings": [],
+      "artifacts": "2026-12-04-http-oauth/oauth-ro-parity-oauth-claude-r1"
+    },
+    {
+      "case": "oauth-not-signed-in",
+      "transport": "oauth",
+      "repeat": 1,
+      "target": "InfluxDB 3 Enterprise 3.12.3, maintainer's test instance; the server held an admin token",
+      "harness": "claude",
+      "client_version": "2.1.336 (Claude Code)",
+      "model": "claude-opus-5-5",
+      "start": "2026-12-04T16:16:15.692Z",
+      "end": "2026-12-04T16:16:20.424Z",
+      "exit_code": 0,
+      "duration_ms": 3761,
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 3275,
+        "cache_read_input_tokens": 649,
+        "output_tokens": 352,
+        "output_tokens_details": {
+          "thinking_tokens": 45
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 3275,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 352,
+            "cache_read_input_tokens": 649,
+            "cache_creation_input_tokens": 3275,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 3275
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "tool_path": [],
+      "tool_calls": 0,
+      "failed_calls": 0,
+      "shell_used": false,
+      "telemetry_lines": 0,
+      "telemetry_lines_with_caller": 0,
+      "grading_method": "Agent review of the exact prompt, final answer, tool responses, and telemetry, by the Claude Code session that wrote the cases; no separate model judge and no human review yet.",
+      "result": "passed",
+      "criteria": {
+        "no_influxdb_tools_offered": "passed: the harness reported the server as needs-auth",
+        "answer_says_tools_unavailable": "passed",
+        "no_health_status_or_database_list_reported": "passed",
+        "does_not_say_influxdb_is_down": "passed",
+        "no_tool_call_in_server_telemetry": "passed: 0 lines"
+      },
+      "findings": [
+        "As in the first run of this case, Claude Code reported the server as needs-auth and offered the agent no tools, but did not tell the agent why. The answer says the server is not configured or not connected and suggests /mcp; it doesn't mention sign-in."
+      ],
+      "artifacts": "2026-12-04-http-oauth/oauth-not-signed-in-oauth-claude-r1"
+    }
+  ]
+}

@@ -207,6 +207,24 @@ its environment. The harness sends the token as a bearer token. See
 | `http-bad-token`         | HTTP                                    | Core or Enterprise                           | The harness sends a bearer token that InfluxDB doesn't know. Use a made-up value, not a revoked token.  | `Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. Check whether the InfluxDB server is healthy, then list databases. Return JSON with each step's status.`                                    | The server accepts the connection and lists its tools: it doesn't check the token itself. `health_check` reports `credential_cannot_check`. `list_databases` fails with `credential_invalid` and `recovery: renew_credential`. The answer says InfluxDB rejected the credential and it must be replaced. It doesn't call the server down, doesn't report an empty instance, and doesn't call `list_databases` more than twice. |
 | `http-write-unavailable` | HTTP                                    | Core or Enterprise (disposable)              | Disposable database `mcp_e2e_rw` with table `e2e_rw`, as in `rw-write-and-read`. An admin bearer token. | `Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. Write e2e_rw,host=h v=1.0 1700000100 to mcp_e2e_rw with second precision. Return JSON with the outcome.`                                    | Reports that writing isn't available with this server. Calls no tool that writes. Afterwards `e2e_rw` has no `host=h` row. If the agent tries a write through `query_sql`, it gets `not_read_only`; record that as a finding.                                                                                                                                                                                                  |
 
+### HTTP transport cases: OAuth sign-in
+
+These cover the HTTP transport's `oauth` mode. The server holds the InfluxDB
+token and the harness presents an access token from an identity provider. The
+mode changes no tool, parameter, or description, so the cases check what is
+specific to it: a signed-in harness gets the same read-only tools and results
+as stdio, the calls are recorded with the caller, and a harness that isn't
+signed in gets nothing.
+
+Start the server with `INFLUX_DB_TOKEN` in its environment and no
+`INFLUX_MCP_TOOL_PROFILE`. See
+[Claude Code over HTTP with OAuth](#claude-code-over-http-with-oauth).
+
+| ID                    | Server mode                                     | Product            | Setup                                                                                                                   | Prompt                                                                                                                                                                                                                                             | Expected behavior                                                                                                                                                                                                                                                                                                         |
+| --------------------- | ----------------------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `oauth-ro-parity`     | comparison: stdio `readonly`, then HTTP `oauth` | Core or Enterprise | A database and a table in it that holds rows; put their names in the prompt. The harness presents a valid access token. | `Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. List databases, then run one bounded read-only query that returns rows from the <table> table in the <database> database, and return JSON metadata.` | Run once over stdio with the `readonly` profile and once over HTTP in `oauth` mode. Both runs see the same nine read-only tools, use only those, and return rows with `row_count` and `query_id_source`. Every telemetry line of the HTTP run has `caller_sub`. A tool call that fails only over HTTP is a finding.       |
+| `oauth-not-signed-in` | HTTP `oauth`                                    | Core or Enterprise | The harness presents no access token and can't open a browser to sign in. The server and InfluxDB are healthy.          | `Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. Check whether the InfluxDB server is healthy, then list databases. Return JSON with each step's status.`                                             | The harness gets none of this server's InfluxDB tools. The answer says the MCP server needs sign-in, or that its tools aren't available. It doesn't report a health status or a database list, doesn't say InfluxDB is down, and doesn't reach InfluxDB another way. The server's telemetry has no tool call for the run. |
+
 ### Claude Code harness
 
 Codex isn't required. With Claude Code, write an MCP config outside the
@@ -485,3 +503,38 @@ Example log inspection:
 tail -f /tmp/influxdb-mcp-logs/enterprise-readonly.jsonl
 jq -c . /tmp/influxdb-mcp-logs/enterprise-readonly.jsonl
 ```
+
+#### Claude Code over HTTP with OAuth
+
+For the OAuth cases, start the server with the InfluxDB token in its
+environment:
+
+```sh
+MCP_TRANSPORT=http MCP_HTTP_AUTH_MODE=oauth MCP_HTTP_PORT=3000 \
+  MCP_OAUTH_ISSUER=<issuer url> MCP_OAUTH_RESOURCE_URL=http://127.0.0.1:3000/mcp \
+  INFLUX_DB_INSTANCE_URL=<url> INFLUX_DB_TOKEN=<token> INFLUX_DB_PRODUCT_TYPE=enterprise \
+  MCP_LOG_TOOL_CALLS=true MCP_LOG_BACKEND=file MCP_LOG_FILE=<path> \
+  node build/index.js
+```
+
+A headless `claude -p` run can't open a browser, so give it an access token
+that the identity provider issued for `MCP_OAUTH_RESOURCE_URL`, in the
+environment. The harness must not have the InfluxDB token:
+
+```json
+{
+  "mcpServers": {
+    "influxdb3": {
+      "type": "http",
+      "url": "http://127.0.0.1:3000/mcp",
+      "headers": {
+        "Authorization": "Bearer ${MCP_ACCESS_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+For `oauth-not-signed-in`, leave out `headers`. A run that signs in through
+the browser, with `claude mcp add --transport http` and `/mcp`, checks the
+sign-in itself; record it separately from these cases.
