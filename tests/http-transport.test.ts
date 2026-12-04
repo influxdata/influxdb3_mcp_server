@@ -7,11 +7,12 @@ import {
   it,
   vi,
 } from "vitest";
-import { ChildProcess, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, Server } from "node:http";
 import { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import {
   Client,
   StreamableHTTPClientTransport,
@@ -32,8 +33,7 @@ interface RecordingInfluxDB {
   close: () => Promise<void>;
 }
 
-/** Answers every request with a healthy reply and records its credential. */
-async function startRecordingInfluxDB(): Promise<RecordingInfluxDB> {
+async function startInfluxHealthStub(): Promise<RecordingInfluxDB> {
   const authorizationHeaders: string[] = [];
   const server: Server = createServer((req, res) => {
     authorizationHeaders.push(req.headers.authorization ?? "");
@@ -64,12 +64,10 @@ interface HttpMcpServer {
   stop: () => Promise<void>;
 }
 
-async function startHttpMcpServer(
-  env: Record<string, string>,
-): Promise<HttpMcpServer> {
-  const child: ChildProcess = spawn("node", [SERVER_PATH], {
-    // A scratch working directory keeps a developer's .env out of the test.
-    cwd: tmpdir(),
+function spawnMcpInEmptyDirectory(overrides: Record<string, string>) {
+  const cwd = mkdtempSync(join(tmpdir(), "influxdb-mcp-http-"));
+  const child = spawn(process.execPath, [SERVER_PATH], {
+    cwd,
     env: {
       PATH: process.env.PATH ?? "",
       MCP_TRANSPORT: "http",
@@ -77,10 +75,18 @@ async function startHttpMcpServer(
       MCP_HTTP_AUTH_MODE: PASSTHROUGH_AUTH_MODE,
       MCP_LOG_TOOL_CALLS: "false",
       INFLUX_DB_PRODUCT_TYPE: "core",
-      ...env,
+      ...overrides,
     },
     stdio: ["ignore", "ignore", "pipe"],
   });
+  child.once("close", () => rmSync(cwd, { recursive: true, force: true }));
+  return child;
+}
+
+async function startHttpMcpServer(
+  env: Record<string, string>,
+): Promise<HttpMcpServer> {
+  const child = spawnMcpInEmptyDirectory(env);
 
   let stderr = "";
   const url = await new Promise<string>((found, failed) => {
@@ -109,11 +115,7 @@ async function startHttpMcpServer(
 async function runUntilExit(
   env: Record<string, string>,
 ): Promise<{ code: number | null; stderr: string }> {
-  const child = spawn("node", [SERVER_PATH], {
-    cwd: tmpdir(),
-    env: { PATH: process.env.PATH ?? "", ...env },
-    stdio: ["ignore", "ignore", "pipe"],
-  });
+  const child = spawnMcpInEmptyDirectory(env);
   let stderr = "";
   child.stderr!.on("data", (chunk: Buffer) => {
     stderr += chunk.toString("utf8");
@@ -126,12 +128,7 @@ async function runUntilExit(
 
 const openClients: Client[] = [];
 
-/**
- * An SDK client. By default it uses the 2025-era handshake, which the server
- * answers without opening a session. With `mode` it asks for the 2026-07-28
- * revision: "auto" probes with server/discover, `pin` accepts nothing else.
- */
-async function connect(
+async function connectSdkClient(
   url: string,
   token: string,
   mode?: "auto" | { pin: string },
@@ -164,8 +161,7 @@ function rpc(
   });
 }
 
-/** The JSON-RPC message of a reply, sent as JSON or as one SSE event. */
-async function rpcMessage(response: Awaited<ReturnType<typeof fetch>>) {
+async function readJsonRpcReply(response: Awaited<ReturnType<typeof fetch>>) {
   const text = await response.text();
   if (response.headers.get("content-type")?.includes("text/event-stream")) {
     const data = text
@@ -192,11 +188,7 @@ const LIST_TOOLS = { jsonrpc: "2.0", id: 2, method: "tools/list" };
 
 const MODERN_VERSION = "2026-07-28";
 
-/**
- * A request of the 2026-07-28 revision: no handshake, with the protocol
- * version and client details in `_meta` and mirrored in headers.
- */
-function modernRpc(
+function sendHandshakeFreeRpc(
   url: string,
   token: string,
   method: string,
@@ -246,7 +238,7 @@ describe("Streamable HTTP transport", () => {
   let mcp: HttpMcpServer;
 
   beforeAll(async () => {
-    influx = await startRecordingInfluxDB();
+    influx = await startInfluxHealthStub();
     mcp = await startHttpMcpServer({
       INFLUX_DB_INSTANCE_URL: influx.url,
       INFLUX_DB_TOKEN: ENV_TOKEN,
@@ -283,7 +275,7 @@ describe("Streamable HTTP transport", () => {
   });
 
   it("advertises only read-only tools when no profile is configured", async () => {
-    const client = await connect(mcp.url, "caller-token-a");
+    const client = await connectSdkClient(mcp.url, "caller-token-a");
     const names = (await client.listTools()).tools.map((tool) => tool.name);
 
     expect(names).toContain("query_sql");
@@ -294,7 +286,7 @@ describe("Streamable HTTP transport", () => {
   });
 
   it("sends the caller's token to InfluxDB, never the server's own", async () => {
-    const client = await connect(mcp.url, "caller-token-a");
+    const client = await connectSdkClient(mcp.url, "caller-token-a");
     const before = influx.authorizationHeaders.length;
 
     await client.callTool({ name: "health_check", arguments: {} });
@@ -306,8 +298,8 @@ describe("Streamable HTTP transport", () => {
   });
 
   it("keeps two callers' tokens separate", async () => {
-    const a = await connect(mcp.url, "caller-token-a");
-    const b = await connect(mcp.url, "caller-token-b");
+    const a = await connectSdkClient(mcp.url, "caller-token-a");
+    const b = await connectSdkClient(mcp.url, "caller-token-b");
 
     const beforeB = influx.authorizationHeaders.length;
     await b.callTool({ name: "health_check", arguments: {} });
@@ -340,7 +332,7 @@ describe("Streamable HTTP transport", () => {
       },
       body: "{not json",
     });
-    const { error } = await rpcMessage(response);
+    const { error } = await readJsonRpcReply(response);
 
     expect(response.status).toBe(400);
     expect(error.code).toBe(-32700);
@@ -370,7 +362,7 @@ describe("Streamable HTTP transport", () => {
       const response = await rpc(mcp.url, INITIALIZE, {
         authorization: "Bearer caller-token-a",
       });
-      const message = await rpcMessage(response);
+      const message = await readJsonRpcReply(response);
 
       expect(response.status).toBe(200);
       expect(response.headers.get("mcp-session-id")).toBeNull();
@@ -381,7 +373,7 @@ describe("Streamable HTTP transport", () => {
       const response = await rpc(mcp.url, LIST_TOOLS, {
         authorization: "Bearer caller-token-a",
       });
-      const message = await rpcMessage(response);
+      const message = await readJsonRpcReply(response);
 
       expect(response.status).toBe(200);
       expect(message.result.tools.length).toBeGreaterThan(0);
@@ -446,13 +438,13 @@ describe("Streamable HTTP transport", () => {
   });
 
   describe("2026-07-28 protocol revision", () => {
-    it("answers server/discover with the revision and capabilities", async () => {
-      const response = await modernRpc(
+    it("reports the revision, capabilities, and private discovery cache scope", async () => {
+      const response = await sendHandshakeFreeRpc(
         mcp.url,
         "caller-token-a",
         "server/discover",
       );
-      const { result } = await rpcMessage(response);
+      const { result } = await readJsonRpcReply(response);
 
       expect(response.status).toBe(200);
       expect(result.supportedVersions).toContain(MODERN_VERSION);
@@ -464,12 +456,11 @@ describe("Streamable HTTP transport", () => {
       expect(result._meta["io.modelcontextprotocol/serverInfo"].name).toBe(
         "influxdb-mcp-server",
       );
-      // What a caller may see depends on the caller, so nothing is shared.
       expect(result.cacheScope).toBe("private");
     });
 
     it("requires a credential for server/discover", async () => {
-      const response = await modernRpc(
+      const response = await sendHandshakeFreeRpc(
         mcp.url,
         "unused",
         "server/discover",
@@ -483,8 +474,12 @@ describe("Streamable HTTP transport", () => {
     });
 
     it("lists the read-only tools with no handshake", async () => {
-      const response = await modernRpc(mcp.url, "caller-token-a", "tools/list");
-      const { result } = await rpcMessage(response);
+      const response = await sendHandshakeFreeRpc(
+        mcp.url,
+        "caller-token-a",
+        "tools/list",
+      );
+      const { result } = await readJsonRpcReply(response);
       const names = result.tools.map((tool: { name: string }) => tool.name);
 
       expect(response.status).toBe(200);
@@ -495,10 +490,10 @@ describe("Streamable HTTP transport", () => {
     });
 
     it("lists the same tools as it does for an earlier revision", async () => {
-      const modern = await rpcMessage(
-        await modernRpc(mcp.url, "caller-token-a", "tools/list"),
+      const modern = await readJsonRpcReply(
+        await sendHandshakeFreeRpc(mcp.url, "caller-token-a", "tools/list"),
       );
-      const legacy = await rpcMessage(
+      const legacy = await readJsonRpcReply(
         await rpc(mcp.url, LIST_TOOLS, {
           authorization: "Bearer caller-token-a",
         }),
@@ -509,11 +504,16 @@ describe("Streamable HTTP transport", () => {
 
     it("calls a tool with the caller's token", async () => {
       const before = influx.authorizationHeaders.length;
-      const response = await modernRpc(mcp.url, "modern-token", "tools/call", {
-        name: "health_check",
-        arguments: {},
-      });
-      const { result } = await rpcMessage(response);
+      const response = await sendHandshakeFreeRpc(
+        mcp.url,
+        "modern-token",
+        "tools/call",
+        {
+          name: "health_check",
+          arguments: {},
+        },
+      );
+      const { result } = await readJsonRpcReply(response);
 
       expect(response.status).toBe(200);
       expect(result.resultType).toBe("complete");
@@ -524,7 +524,7 @@ describe("Streamable HTTP transport", () => {
     });
 
     it("serves an SDK client pinned to the revision", async () => {
-      const client = await connect(mcp.url, "sdk-modern-token", {
+      const client = await connectSdkClient(mcp.url, "sdk-modern-token", {
         pin: MODERN_VERSION,
       });
       const before = influx.authorizationHeaders.length;
@@ -541,19 +541,19 @@ describe("Streamable HTTP transport", () => {
     });
 
     it("lets an SDK client that probes settle on the revision", async () => {
-      const client = await connect(mcp.url, "caller-token-a", "auto");
+      const client = await connectSdkClient(mcp.url, "caller-token-a", "auto");
 
       expect(client.getNegotiatedProtocolVersion()).toBe(MODERN_VERSION);
     });
 
     it("leaves an SDK client that doesn't ask on an earlier revision", async () => {
-      const client = await connect(mcp.url, "caller-token-a");
+      const client = await connectSdkClient(mcp.url, "caller-token-a");
 
       expect(client.getNegotiatedProtocolVersion()).not.toBe(MODERN_VERSION);
     });
 
     it("rejects a request whose Mcp-Method header is missing", async () => {
-      const response = await modernRpc(
+      const response = await sendHandshakeFreeRpc(
         mcp.url,
         "caller-token-a",
         "tools/list",
@@ -562,28 +562,28 @@ describe("Streamable HTTP transport", () => {
           "mcp-method": undefined,
         },
       );
-      const { error } = await rpcMessage(response);
+      const { error } = await readJsonRpcReply(response);
 
       expect(response.status).toBe(400);
       expect(error.code).toBe(-32020);
     });
 
     it("rejects a tool call whose Mcp-Name header names another tool", async () => {
-      const response = await modernRpc(
+      const response = await sendHandshakeFreeRpc(
         mcp.url,
         "caller-token-a",
         "tools/call",
         { name: "health_check", arguments: {} },
         { "mcp-name": "query_sql" },
       );
-      const { error } = await rpcMessage(response);
+      const { error } = await readJsonRpcReply(response);
 
       expect(response.status).toBe(400);
       expect(error.code).toBe(-32020);
     });
 
     it("names the revisions it supports when asked for one it does not", async () => {
-      const response = await modernRpc(
+      const response = await sendHandshakeFreeRpc(
         mcp.url,
         "caller-token-a",
         "tools/list",
@@ -592,7 +592,7 @@ describe("Streamable HTTP transport", () => {
           "mcp-protocol-version": "2099-01-01",
         },
       );
-      const { error } = await rpcMessage(response);
+      const { error } = await readJsonRpcReply(response);
 
       expect(response.status).toBe(400);
       expect(error.code).toBe(-32022);
@@ -606,28 +606,22 @@ describe("Streamable HTTP transport configuration", () => {
   const servers: HttpMcpServer[] = [];
 
   async function start(env: Record<string, string>): Promise<HttpMcpServer> {
-    const server = await startHttpMcpServer({
-      INFLUX_DB_INSTANCE_URL: influx.url,
-      ...env,
-    });
+    const server = await startHttpMcpServer(withInfluxTestUrl(env));
     servers.push(server);
     return server;
   }
 
-  /** The environment of an HTTP server that would start, for failure cases. */
-  function startable(env: Record<string, string>): Record<string, string> {
+  function withInfluxTestUrl(
+    env: Record<string, string>,
+  ): Record<string, string> {
     return {
-      MCP_TRANSPORT: "http",
-      MCP_HTTP_PORT: "0",
-      MCP_HTTP_AUTH_MODE: PASSTHROUGH_AUTH_MODE,
-      INFLUX_DB_PRODUCT_TYPE: "core",
       INFLUX_DB_INSTANCE_URL: influx.url,
       ...env,
     };
   }
 
   beforeAll(async () => {
-    influx = await startRecordingInfluxDB();
+    influx = await startInfluxHealthStub();
   });
 
   afterEach(async () => {
@@ -640,7 +634,7 @@ describe("Streamable HTTP transport configuration", () => {
 
   it("refuses to start until the operator names an authentication mode", async () => {
     const { code, stderr } = await runUntilExit(
-      startable({ MCP_HTTP_AUTH_MODE: "" }),
+      withInfluxTestUrl({ MCP_HTTP_AUTH_MODE: "" }),
     );
 
     expect(code).toBe(1);
@@ -651,7 +645,7 @@ describe("Streamable HTTP transport configuration", () => {
 
   it("refuses to start on an authentication mode it does not know", async () => {
     const { code, stderr } = await runUntilExit(
-      startable({ MCP_HTTP_AUTH_MODE: "none" }),
+      withInfluxTestUrl({ MCP_HTTP_AUTH_MODE: "none" }),
     );
 
     expect(code).toBe(1);
@@ -668,7 +662,7 @@ describe("Streamable HTTP transport configuration", () => {
 
   it("widens the tool profile only when the operator sets it", async () => {
     const mcp = await start({ INFLUX_MCP_TOOL_PROFILE: "readwrite" });
-    const client = await connect(mcp.url, "caller-token-a");
+    const client = await connectSdkClient(mcp.url, "caller-token-a");
     const names = (await client.listTools()).tools.map((tool) => tool.name);
 
     expect(names).toContain("write_line_protocol");
@@ -681,7 +675,7 @@ describe("Streamable HTTP transport configuration", () => {
       INFLUX_DB_MANAGEMENT_TOKEN: ENV_MANAGEMENT_TOKEN,
       INFLUX_MCP_TOOL_PROFILE: "operator",
     });
-    const client = await connect(mcp.url, "caller-token-a");
+    const client = await connectSdkClient(mcp.url, "caller-token-a");
 
     const result = await client.callTool({
       name: "cloud_list_database_tokens",
@@ -697,7 +691,7 @@ describe("Streamable HTTP transport configuration", () => {
 
   it("fails at startup when the InfluxDB endpoint is not configured", async () => {
     const { code, stderr } = await runUntilExit(
-      startable({ INFLUX_DB_INSTANCE_URL: "" }),
+      withInfluxTestUrl({ INFLUX_DB_INSTANCE_URL: "" }),
     );
 
     expect(code).toBe(1);
@@ -706,7 +700,10 @@ describe("Streamable HTTP transport configuration", () => {
 
   it("fails at startup on an unknown MCP_TRANSPORT", async () => {
     const { code, stderr } = await runUntilExit(
-      startable({ MCP_TRANSPORT: "websocket", INFLUX_DB_TOKEN: ENV_TOKEN }),
+      withInfluxTestUrl({
+        MCP_TRANSPORT: "websocket",
+        INFLUX_DB_TOKEN: ENV_TOKEN,
+      }),
     );
 
     expect(code).toBe(1);
@@ -715,7 +712,9 @@ describe("Streamable HTTP transport configuration", () => {
 
   it("refuses to start when InfluxDB is plain HTTP on another machine", async () => {
     const { code, stderr } = await runUntilExit(
-      startable({ INFLUX_DB_INSTANCE_URL: "http://influxdb.invalid:8181/" }),
+      withInfluxTestUrl({
+        INFLUX_DB_INSTANCE_URL: "http://influxdb.invalid:8181/",
+      }),
     );
 
     expect(code).toBe(1);
@@ -740,7 +739,7 @@ describe("Streamable HTTP transport configuration", () => {
 
   it("refuses to listen beyond loopback over plain HTTP", async () => {
     const { code, stderr } = await runUntilExit(
-      startable({ MCP_HTTP_HOST: "0.0.0.0" }),
+      withInfluxTestUrl({ MCP_HTTP_HOST: "0.0.0.0" }),
     );
 
     expect(code).toBe(1);
@@ -750,7 +749,7 @@ describe("Streamable HTTP transport configuration", () => {
 
   it("refuses to start on a misspelled override value", async () => {
     const { code, stderr } = await runUntilExit(
-      startable({ MCP_HTTP_ALLOW_PLAINTEXT_INFLUXDB: "yes" }),
+      withInfluxTestUrl({ MCP_HTTP_ALLOW_PLAINTEXT_INFLUXDB: "yes" }),
     );
 
     expect(code).toBe(1);
