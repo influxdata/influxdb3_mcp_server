@@ -636,6 +636,16 @@ describe("HTTP transport in oauth mode", () => {
     );
   });
 
+  it("answers 400 to a request URL it can't parse, and keeps serving", async () => {
+    const response = await fetch(`${mcp.origin}//`);
+
+    expect(response.status).toBe(400);
+    const metadata = await fetch(
+      `${mcp.origin}/.well-known/oauth-protected-resource/mcp`,
+    );
+    expect(metadata.status).toBe(200);
+  });
+
   it("never writes a caller's token to its log", () => {
     expect(sentTokens.length).toBeGreaterThan(10);
     for (const value of sentTokens) {
