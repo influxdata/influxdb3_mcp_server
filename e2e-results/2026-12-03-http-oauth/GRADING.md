@@ -39,7 +39,7 @@ For `oauth` runs the server was started with `MCP_TRANSPORT=http`, `MCP_HTTP_AUT
 
 Claude Code 2.1.325 used configured auth and its default model, `claude-opus-5-5`, with `--strict-mcp-config` and built-in tools disabled. Runs were sequential. Codex was not run.
 
-After these runs, a review led to four small changes to token checking and startup: a 30-second allowance on a token's not-before time, two more claim names read for the client ID, a metadata lookup that skips a document with no issuer, and one startup warning. The evals were not rerun; the automated tests and the scripted live check were.
+After these runs, a review led to four small changes to token checking and startup: a 30-second allowance on a token's not-before time, two more claim names read for the client ID, a metadata lookup that skips a document with no issuer, and one startup warning. The evals were not rerun at the time; the automated tests and the scripted live check were. A rerun on the committed build is recorded in [`2026-12-04-http-oauth`](../2026-12-04-http-oauth/GRADING.md).
 
 Before the evals, `pnpm run verify:candidate` passed (495 tests), and a scripted read-only check in `oauth` mode against the same target returned the same results as stdio.
 
