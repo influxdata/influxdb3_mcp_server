@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Experimental Streamable HTTP transport, selected with `MCP_TRANSPORT=http`,
+  so that MCP clients on other machines can connect to one shared server at
+  `/mcp`. The server keeps no session and serves each request on its own. It
+  serves clients of the MCP `2026-07-28` revision and of earlier revisions.
+  `MCP_HTTP_AUTH_MODE` is required. The one mode available is
+  `influxdb-token-passthrough`: each client sends its own InfluxDB token as a
+  bearer token, and the server keeps no InfluxDB credential and ignores tokens
+  in its environment. This mode doesn't follow the MCP authorization
+  specification, and is for trusted networks such as air-gapped sites. The
+  tool profile defaults to `readonly` in HTTP mode. The server refuses to
+  start if tokens would travel unencrypted to another machine, unless
+  `MCP_HTTP_ALLOW_PLAINTEXT_LISTENER` or `MCP_HTTP_ALLOW_PLAINTEXT_INFLUXDB`
+  allows it. The stdio transport is unchanged and remains the default. See
+  "Optional HTTP transport" in the README.
+- Runtime dependency `@modelcontextprotocol/node` 2.1.2, which connects the
+  MCP SDK's HTTP handler to Node's HTTP server.
+
 ### Changed
 
 - The MCP SDK moved from `@modelcontextprotocol/sdk` 1.32.0 to its 2.x
