@@ -18,8 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   request, and serves the protected resource metadata that tells clients
   where to sign in. A client's token is never sent to InfluxDB: the server
   uses the InfluxDB token in its own environment, so every signed-in person
-  has that token's permissions. Tool-call telemetry records the caller as
-  `caller_sub` and `caller_client_id`. See "OAuth sign-in" in the README.
+  has that token's permissions. Tool-call telemetry records `caller_sub`
+  when the token includes a subject and sets `caller_client_id` to
+  `unknown` when the token has no recognized client ID claim. See "OAuth
+  sign-in" in the README.
 - Runtime dependency `jose` 6.2.19, which verifies token signatures.
 - Experimental Streamable HTTP transport, selected with `MCP_TRANSPORT=http`,
   so that MCP clients on other machines can connect to one shared server at

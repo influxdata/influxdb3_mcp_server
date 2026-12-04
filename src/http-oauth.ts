@@ -36,6 +36,7 @@ const JWT_CLOCK_TOLERANCE_SECONDS = 30;
 
 export interface OAuthSettings {
   issuer: string;
+  audience: string;
   resource: URL;
   requiredScopes: string[];
 }
@@ -104,6 +105,7 @@ export function loadOAuthSettings(
 
   return {
     issuer,
+    audience: resource,
     resource: resourceUrl,
     requiredScopes: (env.MCP_OAUTH_REQUIRED_SCOPES || "")
       .split(/[\s,]+/)
@@ -111,7 +113,7 @@ export function loadOAuthSettings(
   };
 }
 
-export function issuerMetadataUrls(issuer: string): string[] {
+function issuerMetadataUrls(issuer: string): string[] {
   const { origin, pathname } = new URL(issuer);
   const path = pathname.replace(/\/+$/, "");
   if (!path) {
@@ -226,8 +228,8 @@ function withoutTrailingSlash(value: string): string {
   return value.endsWith("/") ? value.slice(0, -1) : value;
 }
 
-function acceptedAudiences(resource: URL): string[] {
-  const bare = withoutTrailingSlash(resource.href);
+function acceptedAudiences(audience: string): string[] {
+  const bare = withoutTrailingSlash(audience);
   return [bare, `${bare}/`];
 }
 
@@ -270,7 +272,7 @@ function createAccessTokenVerifier(
   settings: OAuthSettings,
   getSigningKeyResolver: () => Promise<SigningKeyResolver>,
 ): OAuthTokenVerifier {
-  const audiences = acceptedAudiences(settings.resource);
+  const audiences = acceptedAudiences(settings.audience);
   const hint = createHintLog();
 
   return {
@@ -301,7 +303,7 @@ function createAccessTokenVerifier(
           if (error.claim === "aud") {
             hint(
               "audience",
-              `refused a token issued for ${JSON.stringify(error.payload?.aud ?? null).slice(0, 300)}. This server accepts only tokens issued for ${settings.resource.href} (MCP_OAUTH_RESOURCE_URL). Register that URL with the identity provider as the API identifier, and check that the provider honours the "resource" parameter MCP clients send.`,
+              `refused a token issued for ${JSON.stringify(error.payload?.aud ?? null).slice(0, 300)}. This server accepts only tokens issued for ${settings.audience} (MCP_OAUTH_RESOURCE_URL). Register that URL with the identity provider as the API identifier, and check that the provider honours the "resource" parameter MCP clients send.`,
             );
             throw invalidToken("Token was not issued for this server");
           }
@@ -318,7 +320,7 @@ function createAccessTokenVerifier(
         ) {
           hint(
             "not-jwt",
-            `refused an access token that is not a signed JWT. Identity providers issue such tokens when the sign-in request names no API they know. Register ${settings.resource.href} with the identity provider as an API, and check that the provider honours the "resource" parameter MCP clients send.`,
+            `refused an access token that is not a signed JWT. Identity providers issue such tokens when the sign-in request names no API they know. Register ${settings.audience} with the identity provider as an API, and check that the provider honours the "resource" parameter MCP clients send.`,
           );
           throw invalidToken("Token is not a signed JWT");
         }
@@ -369,7 +371,7 @@ function protectedResourceMetadata(
   settings: OAuthSettings,
 ): Record<string, unknown> {
   return {
-    resource: settings.resource.href,
+    resource: settings.audience,
     authorization_servers: [settings.issuer],
     bearer_methods_supported: ["header"],
     ...(settings.requiredScopes.length > 0
@@ -379,32 +381,13 @@ function protectedResourceMetadata(
   };
 }
 
-interface OAuthRefusal {
-  status: number;
-  headers: Record<string, string>;
-  body: string;
-}
-
-async function refusal(response: {
-  status: number;
-  headers: Iterable<[string, string]>;
-  text(): Promise<string>;
-}): Promise<OAuthRefusal> {
-  return {
-    status: response.status,
-    headers: Object.fromEntries(response.headers),
-    body: await response.text(),
-  };
-}
-
 interface OAuthGate {
-  settings: OAuthSettings;
   metadataForPath(path: string): Record<string, unknown> | undefined;
   authenticate(
     authorizationHeader: string | undefined,
   ): Promise<
     | { caller: AuthInfo; identity: { subject?: string; clientId: string } }
-    | { refusal: OAuthRefusal }
+    | { refusal: Response }
   >;
   checkIssuerMetadata(): Promise<void>;
 }
@@ -429,7 +412,6 @@ export function createOAuthGate(settings: OAuthSettings): OAuthGate {
   const metadata = protectedResourceMetadata(settings);
 
   return {
-    settings,
     metadataForPath(path) {
       return metadataPaths.has(path) ? metadata : undefined;
     },
@@ -456,22 +438,18 @@ export function createOAuthGate(settings: OAuthSettings): OAuthGate {
             `cannot verify tokens: ${error.message}`,
           );
           return {
-            refusal: {
-              status: 503,
-              headers: {
-                "content-type": "application/json",
-                "retry-after": "10",
-              },
-              body: JSON.stringify({
+            refusal: Response.json(
+              {
                 error: "temporarily_unavailable",
                 error_description:
                   "The server cannot reach its identity provider to verify tokens",
-              }),
-            },
+              },
+              { status: 503, headers: { "retry-after": "10" } },
+            ),
           };
         }
         return {
-          refusal: await refusal(bearerAuthChallengeResponse(error, challenge)),
+          refusal: bearerAuthChallengeResponse(error, challenge),
         };
       }
     },

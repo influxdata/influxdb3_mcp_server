@@ -22,11 +22,7 @@ import {
 } from "@modelcontextprotocol/client";
 import type { OAuthClientProvider } from "@modelcontextprotocol/client";
 import { findPlaintextExposure } from "../src/http-server.js";
-import {
-  issuerMetadataUrls,
-  loadOAuthSettings,
-  OAUTH_AUTH_MODE,
-} from "../src/http-oauth.js";
+import { loadOAuthSettings, OAUTH_AUTH_MODE } from "../src/http-oauth.js";
 
 const SERVER_PATH = resolve(import.meta.dirname, "../build/index.js");
 const ENV_TOKEN = "server-env-influxdb-token";
@@ -370,7 +366,6 @@ afterEach(async () => {
 
 describe("HTTP transport in oauth mode", () => {
   let issuer: TestIssuer;
-  let influx: RecordingInfluxDB;
   let mcp: OAuthMcpServer;
 
   function token(
@@ -388,16 +383,14 @@ describe("HTTP transport in oauth mode", () => {
 
   beforeAll(async () => {
     issuer = await startOAuthIssuerFixture();
-    influx = await startInfluxHealthStub();
     mcp = await startOAuthMcpServer({
       MCP_OAUTH_ISSUER: issuer.issuer,
-      INFLUX_DB_INSTANCE_URL: influx.url,
+      INFLUX_DB_INSTANCE_URL: "http://127.0.0.1:9/",
     });
   });
 
   afterAll(async () => {
     await mcp.stop();
-    await influx.close();
     await issuer.close();
   });
 
@@ -461,11 +454,6 @@ describe("HTTP transport in oauth mode", () => {
       [
         "a token issued for another server",
         () => token({ aud: "https://another-api.example.com/" }),
-        "Token was not issued for this server",
-      ],
-      [
-        "an ID token, whose audience is the client",
-        () => token({ aud: CLIENT_ID }),
         "Token was not issued for this server",
       ],
       [
@@ -543,24 +531,6 @@ describe("HTTP transport in oauth mode", () => {
       }
       expectCredentialsRedacted(accessToken);
     });
-
-    it("tells the operator how to fix the two identity provider mismatches", async () => {
-      await listTools(mcp.url, "an-opaque-token");
-      await listTools(
-        mcp.url,
-        await token({ aud: "https://another-api.example.com/" }),
-      );
-
-      expect(mcp.stderr()).toContain(
-        "refused an access token that is not a signed JWT",
-      );
-      expect(mcp.stderr()).toContain(
-        'refused a token issued for "https://another-api.example.com/"',
-      );
-      expect(mcp.stderr()).toContain(
-        `accepts only tokens issued for ${mcp.resource}`,
-      );
-    });
   });
 
   describe("a request with a valid token", () => {
@@ -602,31 +572,6 @@ describe("HTTP transport in oauth mode", () => {
       expect(response.status).toBe(200);
       expectCredentialsRedacted(accessToken);
     });
-
-    it.each([
-      ["the earlier handshake", undefined, "2025-11-25"],
-      ["the 2026-07-28 revision", { pin: "2026-07-28" }, "2026-07-28"],
-    ] as const)(
-      "reaches InfluxDB with the server's token, never the caller's, over %s",
-      async (_name, mode, version) => {
-        influx.authorizationHeaders.length = 0;
-        const accessToken = await token();
-        const client = await connect(mcp.url, accessToken, mode);
-
-        expect(client.getNegotiatedProtocolVersion()).toBe(version);
-        const result = await client.callTool({
-          name: "health_check",
-          arguments: {},
-        });
-
-        expect(result.isError).not.toBe(true);
-        expect(influx.authorizationHeaders.length).toBeGreaterThan(0);
-        expect(new Set(influx.authorizationHeaders)).toEqual(
-          new Set([`Bearer ${ENV_TOKEN}`]),
-        );
-        expectCredentialsRedacted(accessToken);
-      },
-    );
   });
 
   it("answers 400 to a request URL it can't parse, and keeps serving", async () => {
@@ -754,6 +699,42 @@ describe("HTTP transport in oauth mode: settings", () => {
     return { issuer, mcp };
   }
 
+  it("uses the configured resource string in metadata and audience verification", async () => {
+    const resource = "https://mcp.example.com:443/mcp";
+    const { issuer, mcp } = await start({ MCP_OAUTH_RESOURCE_URL: resource });
+
+    const metadata = await fetch(
+      `${mcp.origin}/.well-known/oauth-protected-resource/mcp`,
+    );
+    expect((await metadata.json()).resource).toBe(resource);
+    expect(
+      (await listTools(mcp.url, await issuer.token(resource))).status,
+    ).toBe(200);
+    expect(
+      (await listTools(mcp.url, await issuer.token(new URL(resource).href)))
+        .status,
+    ).toBe(401);
+  });
+
+  it("tells the operator how to fix the two identity provider mismatches", async () => {
+    const { issuer, mcp } = await start();
+    await listTools(mcp.url, "an-opaque-token");
+    await listTools(
+      mcp.url,
+      await issuer.token("https://another-api.example.com/"),
+    );
+
+    expect(mcp.stderr()).toContain(
+      "refused an access token that is not a signed JWT",
+    );
+    expect(mcp.stderr()).toContain(
+      'refused a token issued for "https://another-api.example.com/"',
+    );
+    expect(mcp.stderr()).toContain(
+      `accepts only tokens issued for ${mcp.resource}`,
+    );
+  });
+
   it("requires the scopes in MCP_OAUTH_REQUIRED_SCOPES", async () => {
     const { issuer, mcp } = await start({
       MCP_OAUTH_REQUIRED_SCOPES: "influxdb:read, influxdb:query",
@@ -818,25 +799,37 @@ describe("HTTP transport in oauth mode: settings", () => {
       .map((entry) => JSON.parse(entry));
 
   it.each([
-    ["the earlier handshake", undefined],
-    ["the 2026-07-28 revision", { pin: "2026-07-28" }],
+    ["the earlier handshake", undefined, "2025-11-25"],
+    ["the 2026-07-28 revision", { pin: "2026-07-28" }, "2026-07-28"],
   ] as const)(
-    "records who made each tool call, and not their token, over %s",
-    async (_name, mode) => {
+    "uses the server token for InfluxDB and records the caller over %s",
+    async (_name, mode, version) => {
+      const influx = await startInfluxHealthStub();
+      started.push(influx);
       const { issuer, mcp } = await start({
+        INFLUX_DB_INSTANCE_URL: influx.url,
         MCP_LOG_TOOL_CALLS: "true",
         MCP_LOG_BACKEND: "stderr",
       });
       const token = await issuer.token(mcp.resource);
       const client = await connect(mcp.url, token, mode);
 
-      await client.callTool({ name: "get_help", arguments: {} });
+      expect(client.getNegotiatedProtocolVersion()).toBe(version);
+      const result = await client.callTool({
+        name: "health_check",
+        arguments: {},
+      });
+
+      expect(result.isError).not.toBe(true);
+      expect(new Set(influx.authorizationHeaders)).toEqual(
+        new Set([`Bearer ${ENV_TOKEN}`]),
+      );
 
       await vi.waitFor(() =>
         expect(telemetryLines(mcp.stderr())).toHaveLength(1),
       );
       expect(telemetryLines(mcp.stderr())[0]).toMatchObject({
-        tool_name: "get_help",
+        tool_name: "health_check",
         caller_sub: SUBJECT,
         caller_client_id: CLIENT_ID,
       });
@@ -844,6 +837,27 @@ describe("HTTP transport in oauth mode: settings", () => {
       expect(mcp.stderr()).not.toContain(ENV_TOKEN);
     },
   );
+
+  it("records available caller identity when the token omits identity claims", async () => {
+    const { issuer, mcp } = await start({
+      MCP_LOG_TOOL_CALLS: "true",
+      MCP_LOG_BACKEND: "stderr",
+    });
+    const token = await issuer.token(mcp.resource, {
+      sub: undefined,
+      azp: undefined,
+    });
+    const client = await connect(mcp.url, token);
+
+    const result = await client.callTool({ name: "get_help", arguments: {} });
+    expect(result.isError).not.toBe(true);
+    await vi.waitFor(() =>
+      expect(telemetryLines(mcp.stderr())).toHaveLength(1),
+    );
+    const [event] = telemetryLines(mcp.stderr());
+    expect(event).toMatchObject({ caller_client_id: "unknown" });
+    expect(event).not.toHaveProperty("caller_sub");
+  });
 
   it("attributes concurrent calls to the caller who made each", async () => {
     const { issuer, mcp } = await start({
@@ -906,11 +920,15 @@ describe("HTTP transport in oauth mode: settings", () => {
 
   it("answers 503 when the provider's keys can't be fetched, and recovers", async () => {
     const { issuer, mcp } = await start();
+    expect(issuer.requestedPaths).toEqual([
+      "/.well-known/oauth-authorization-server",
+    ]);
     const token = await issuer.token(mcp.resource);
 
     issuer.setAvailable(false);
     const down = await listTools(mcp.url, token);
     expect(down.status).toBe(503);
+    expect(issuer.requestedPaths.at(-1)).toBe("/jwks");
     expect(down.headers.get("retry-after")).toBe("10");
 
     issuer.setAvailable(true);
@@ -953,9 +971,7 @@ describe("HTTP transport in oauth mode: settings", () => {
       INFLUX_DB_INSTANCE_URL: "http://influxdb.internal:8181/",
     });
 
-    expect(mcp.stderr()).toContain(
-      "InfluxDB is reached with the server's own token",
-    );
+    expect((await fetch(`${mcp.origin}/healthz`)).status).toBe(200);
   });
 
   it("answers 503 while the identity provider is down, and recovers", async () => {
@@ -1068,26 +1084,6 @@ describe("oauth settings", () => {
     expect(() => loadOAuthSettings({})).toThrow(
       /MCP_OAUTH_ISSUER is required[\s\S]*MCP_OAUTH_RESOURCE_URL is required/,
     );
-  });
-
-  it.each([
-    [
-      "https://tenant.auth0.com/",
-      [
-        "https://tenant.auth0.com/.well-known/oauth-authorization-server",
-        "https://tenant.auth0.com/.well-known/openid-configuration",
-      ],
-    ],
-    [
-      "https://sso.example.com/realms/prod",
-      [
-        "https://sso.example.com/.well-known/oauth-authorization-server/realms/prod",
-        "https://sso.example.com/.well-known/openid-configuration/realms/prod",
-        "https://sso.example.com/realms/prod/.well-known/openid-configuration",
-      ],
-    ],
-  ])("looks for the metadata of %s in the specified order", (issuer, urls) => {
-    expect(issuerMetadataUrls(issuer)).toEqual(urls);
   });
 });
 

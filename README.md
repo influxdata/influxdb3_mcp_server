@@ -515,8 +515,10 @@ INFLUX_DB_TOKEN=<the token the server uses for every signed-in person>
 > provider decides who can sign in. It doesn't decide what each person can
 > read. Give the server a token that has only the permissions all of them
 > should have, such as a read-only token for one database, and limit who can
-> sign in at the identity provider. Tool-call telemetry records who made each
-> call, as `caller_sub` and `caller_client_id`.
+> sign in at the identity provider. Tool-call telemetry records the caller
+> information available in the access token. When the token has no subject
+> claim, telemetry omits `caller_sub`. When the token has no recognized client
+> ID claim, telemetry records `caller_client_id` as `unknown`.
 
 Your identity provider must:
 
@@ -525,8 +527,9 @@ Your identity provider must:
   `/.well-known/openid-configuration`). The `issuer` in that document must
   equal `MCP_OAUTH_ISSUER` exactly, including any trailing slash.
 - Issue access tokens that are signed JWTs (RS256, ES256, or another
-  public-key algorithm) whose audience is `MCP_OAUTH_RESOURCE_URL`. MCP
-  clients ask for that audience with the `resource` parameter
+  public-key algorithm) whose audience matches `MCP_OAUTH_RESOURCE_URL`, with
+  or without one trailing slash. MCP clients ask for that audience with the
+  `resource` parameter
   ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707.html)). Opaque tokens
   aren't supported.
 - Know your MCP clients, through a client ID you registered for them, a
@@ -556,10 +559,15 @@ The API identifier can't be changed after you create the API. If it differs
 from `MCP_OAUTH_RESOURCE_URL` by even one character, Auth0 refuses the
 sign-in with `Service not found`.
 
-At startup the server asks the identity provider for its signing keys. If the
-provider answers under a different issuer name, the server refuses to start
-and prints the value to use. If the provider can't be reached, the server
-starts with a warning and answers `503` to signed-in requests until it can.
+At startup the server checks the identity provider's metadata and discovers
+the signing-key endpoint. If the metadata names a different issuer, the
+server refuses to start and prints the value to use. If the provider can't be
+reached, the server starts with a warning and retries discovery when it
+verifies a token.
+
+The server fetches signing keys when token verification needs them. If the
+server can't retrieve the metadata or keys it needs to verify a bearer token,
+it returns `503`.
 
 ###### InfluxDB token pass-through (`influxdb-token-passthrough`)
 

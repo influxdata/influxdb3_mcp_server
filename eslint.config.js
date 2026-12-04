@@ -21,6 +21,7 @@ export default [
         global: "readonly",
         fetch: "readonly",
         AbortSignal: "readonly",
+        Response: "readonly",
         URL: "readonly",
         URLSearchParams: "readonly",
       },

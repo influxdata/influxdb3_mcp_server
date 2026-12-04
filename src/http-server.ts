@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   createServer as createNodeHttpServer,
   IncomingMessage,
@@ -17,6 +18,7 @@ import {
 } from "./http-oauth.js";
 import { createServerWithConfig } from "./server/index.js";
 import { runWithToolCaller } from "./services/telemetry.service.js";
+import type { ToolCaller } from "./services/telemetry.service.js";
 
 const MCP_PATH = "/mcp";
 const LIVENESS_PATH = "/healthz";
@@ -130,8 +132,7 @@ function configForRequest(
   };
 }
 
-function bearerToken(req: IncomingMessage): string | undefined {
-  const header = req.headers.authorization;
+function bearerToken(header: string | undefined): string | undefined {
   if (!header) {
     return undefined;
   }
@@ -159,12 +160,11 @@ function sendRpcError(
   message: string,
   headers: Record<string, string> = {},
 ): void {
-  sendJson(
-    res,
-    status,
-    { jsonrpc: "2.0", error: { code: rpcCode, message }, id: null },
-    headers,
-  );
+  sendJson(res, status, rpcError(rpcCode, message), headers);
+}
+
+function rpcError(code: number, message: string) {
+  return { jsonrpc: "2.0", error: { code, message }, id: null };
 }
 
 function isLoopbackHost(host: string): boolean {
@@ -240,64 +240,141 @@ export function findPlaintextExposure(exposure: PlaintextExposure): {
   return { errors, warnings };
 }
 
-export async function startHttpServer(): Promise<NodeHttpServer> {
-  const settings = loadHttpSettings();
-  const authMode = requireAuthMode();
-  const oauth =
-    authMode === OAUTH_AUTH_MODE
-      ? createOAuthGate(loadOAuthSettings())
-      : undefined;
-
-  const httpConfig = loadHttpConfig(authMode);
-  validateConfig(
-    configForRequest(httpConfig, oauth ? undefined : CONFIG_VALIDATION_TOKEN),
-  );
-
-  const forwardedCallerTokenDestination = oauth
-    ? undefined
-    : httpConfig.influx.url;
+function checkHttpStartup(
+  settings: HttpSettings,
+  config: McpServerConfig,
+  exposure: Pick<PlaintextExposure, "influxUrl" | "listenerCredentialLabel">,
+): string[] {
+  validateConfig(config);
   const plaintext = findPlaintextExposure({
     listenHost: settings.host,
-    productType: httpConfig.influx.type,
-    influxUrl: forwardedCallerTokenDestination,
+    productType: config.influx.type,
     allowPlaintextListener: settings.allowPlaintextListener,
     allowPlaintextInfluxdb: settings.allowPlaintextInfluxdb,
-    listenerCredentialLabel: oauth ? "access tokens" : undefined,
+    ...exposure,
   });
   if (plaintext.errors.length > 0) {
     throw new Error(
       `Refusing to start the HTTP transport:\n${plaintext.errors.join("\n")}`,
     );
   }
+  return plaintext.warnings;
+}
 
-  if (oauth) {
+interface HttpAuthentication {
+  authenticate(
+    authorizationHeader: string | undefined,
+  ): Promise<
+    | { caller: AuthInfo; config: McpServerConfig; identity?: ToolCaller }
+    | { refusal: Response }
+  >;
+  metadataForPath?(path: string): Record<string, unknown> | undefined;
+  reportListening?(): void;
+  plaintextWarnings: string[];
+}
+
+async function configureHttpAuthentication(
+  mode: HttpAuthMode,
+  settings: HttpSettings,
+): Promise<HttpAuthentication> {
+  if (mode === OAUTH_AUTH_MODE) {
+    const oauthSettings = loadOAuthSettings();
+    const oauth = createOAuthGate(oauthSettings);
+    const config = loadHttpConfig(mode);
+    const plaintextWarnings = checkHttpStartup(
+      settings,
+      configForRequest(config),
+      { listenerCredentialLabel: "access tokens" },
+    );
     await oauth.checkIssuerMetadata();
-  } else {
-    if (process.env.INFLUX_DB_TOKEN || process.env.INFLUX_DB_DATABASE_TOKEN) {
-      console.error(
-        "[MCP] HTTP transport ignores the InfluxDB token in the environment; each caller's bearer token is used instead",
-      );
-    }
-    if (process.env.INFLUX_DB_MANAGEMENT_TOKEN) {
-      console.error(
-        "[MCP] HTTP transport ignores INFLUX_DB_MANAGEMENT_TOKEN; management-plane tools are unavailable in this mode",
-      );
-    }
+    return {
+      async authenticate(header) {
+        const result = await oauth.authenticate(header);
+        if ("refusal" in result) return result;
+        return { ...result, config: configForRequest(config) };
+      },
+      metadataForPath: oauth.metadataForPath,
+      reportListening() {
+        const { issuer, resource, audience, requiredScopes } = oauthSettings;
+        console.error(
+          `[MCP] OAuth: accepting tokens from ${issuer} issued for ${audience}${requiredScopes.length > 0 ? ` with scopes ${requiredScopes.join(" ")}` : ""}; InfluxDB is reached with the server's own token`,
+        );
+        if (
+          resource.protocol !== "https:" &&
+          !isLoopbackHost(resource.hostname)
+        ) {
+          console.error(
+            `[MCP] WARNING: MCP_OAUTH_RESOURCE_URL (${audience}) is not https://. Clients send access tokens to that address, and some refuse to sign in to an http:// server on another machine.`,
+          );
+        }
+      },
+      plaintextWarnings,
+    };
   }
+
+  const config = loadHttpConfig(mode);
+  const plaintextWarnings = checkHttpStartup(
+    settings,
+    configForRequest(config, CONFIG_VALIDATION_TOKEN),
+    { influxUrl: config.influx.url },
+  );
+  if (process.env.INFLUX_DB_TOKEN || process.env.INFLUX_DB_DATABASE_TOKEN) {
+    console.error(
+      "[MCP] HTTP transport ignores the InfluxDB token in the environment; each caller's bearer token is used instead",
+    );
+  }
+  if (process.env.INFLUX_DB_MANAGEMENT_TOKEN) {
+    console.error(
+      "[MCP] HTTP transport ignores INFLUX_DB_MANAGEMENT_TOKEN; management-plane tools are unavailable in this mode",
+    );
+  }
+  return {
+    async authenticate(header) {
+      const token = bearerToken(header);
+      if (!token) {
+        return {
+          refusal: Response.json(
+            rpcError(
+              -32001,
+              "Missing credentials: send the InfluxDB token as 'Authorization: Bearer <token>'",
+            ),
+            {
+              status: 401,
+              headers: {
+                "www-authenticate": 'Bearer realm="influxdb3-mcp-server"',
+              },
+            },
+          ),
+        };
+      }
+      return {
+        caller: { token, clientId: mode, scopes: [] },
+        config: configForRequest(config, token),
+      };
+    },
+    plaintextWarnings,
+  };
+}
+
+export async function startHttpServer(): Promise<NodeHttpServer> {
+  const settings = loadHttpSettings();
+  const authMode = requireAuthMode();
+  const authentication = await configureHttpAuthentication(authMode, settings);
+  const requestConfig = new AsyncLocalStorage<McpServerConfig>();
 
   function reportTransportError(error: Error): void {
     console.error(`[MCP] HTTP transport error: ${error.message}`);
   }
 
   const mcpHandler = createMcpHandler(
-    (context) => {
-      const callerToken = context.authInfo?.token;
-      if (!callerToken) {
-        throw new Error("Request reached the MCP handler without a credential");
+    () => {
+      const config = requestConfig.getStore();
+      if (!config) {
+        throw new Error(
+          "Request reached the MCP handler without authorization",
+        );
       }
-      const { server } = createServerWithConfig(
-        configForRequest(httpConfig, oauth ? undefined : callerToken),
-      );
+      const { server } = createServerWithConfig(config);
       return server;
     },
     { onerror: reportTransportError },
@@ -314,33 +391,22 @@ export async function startHttpServer(): Promise<NodeHttpServer> {
       return;
     }
 
-    if (oauth) {
-      const checked = await oauth.authenticate(req.headers.authorization);
-      if ("refusal" in checked) {
-        const { status, headers, body } = checked.refusal;
-        res.writeHead(status, headers);
-        res.end(body);
-        return;
-      }
-      req.auth = checked.caller;
-      await runWithToolCaller(checked.identity, () => serveMcp(req, res));
+    const checked = await authentication.authenticate(
+      req.headers.authorization,
+    );
+    if ("refusal" in checked) {
+      const { refusal } = checked;
+      res.writeHead(refusal.status, Object.fromEntries(refusal.headers));
+      res.end(await refusal.text());
       return;
     }
 
-    const callerToken = bearerToken(req);
-    if (!callerToken) {
-      sendRpcError(
-        res,
-        401,
-        -32001,
-        "Missing credentials: send the InfluxDB token as 'Authorization: Bearer <token>'",
-        { "www-authenticate": 'Bearer realm="influxdb3-mcp-server"' },
-      );
-      return;
-    }
-
-    req.auth = { token: callerToken, clientId: authMode, scopes: [] };
-    await serveMcp(req, res);
+    req.auth = checked.caller;
+    const serveAuthorizedRequest = () =>
+      requestConfig.run(checked.config, () => serveMcp(req, res));
+    await (checked.identity
+      ? runWithToolCaller(checked.identity, serveAuthorizedRequest)
+      : serveAuthorizedRequest());
   }
 
   const httpServer = createNodeHttpServer((req, res) => {
@@ -358,7 +424,7 @@ export async function startHttpServer(): Promise<NodeHttpServer> {
       sendJson(res, 200, { status: "ok" });
       return;
     }
-    const publicMetadata = oauth?.metadataForPath(path);
+    const publicMetadata = authentication.metadataForPath?.(path);
     if (publicMetadata) {
       if (req.method !== "GET" && req.method !== "HEAD") {
         sendJson(res, 405, { error: "Method not allowed" }, { allow: "GET" });
@@ -395,18 +461,8 @@ export async function startHttpServer(): Promise<NodeHttpServer> {
   console.error(
     `[MCP] InfluxDB 3 MCP Server listening on http://${displayHost}:${port}${MCP_PATH} (Streamable HTTP, auth mode ${authMode})`,
   );
-  if (oauth) {
-    const { issuer, resource, requiredScopes } = oauth.settings;
-    console.error(
-      `[MCP] OAuth: accepting tokens from ${issuer} issued for ${resource.href}${requiredScopes.length > 0 ? ` with scopes ${requiredScopes.join(" ")}` : ""}; InfluxDB is reached with the server's own token`,
-    );
-    if (resource.protocol !== "https:" && !isLoopbackHost(resource.hostname)) {
-      console.error(
-        `[MCP] WARNING: MCP_OAUTH_RESOURCE_URL (${resource.href}) is not https://. Clients send access tokens to that address, and some refuse to sign in to an http:// server on another machine.`,
-      );
-    }
-  }
-  for (const warning of plaintext.warnings) {
+  authentication.reportListening?.();
+  for (const warning of authentication.plaintextWarnings) {
     console.error(`[MCP] WARNING: ${warning}`);
   }
 
