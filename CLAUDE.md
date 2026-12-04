@@ -74,6 +74,8 @@ src/helpers/enums/              ← InfluxProductType enum
 
 ## Conventions
 
+When reviewing a diff, check it against `CODING_STANDARDS.md`.
+
 - ESM modules (`"type": "module"` in package.json), `.js` extensions in all imports (even for `.ts` files — required by Node16 module resolution)
 - TypeScript strict mode, target ES2022
 - Unused vars prefixed with `_` (eslint configured to allow this)
