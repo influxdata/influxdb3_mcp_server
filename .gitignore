@@ -75,3 +75,6 @@ jspm_packages/
 .vscode-test/
 tmp/
 temp/
+
+# examples/oauth-local writes a signed access token here
+access-token.txt

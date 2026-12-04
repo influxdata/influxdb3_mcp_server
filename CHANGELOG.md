@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `unknown` when the token has no recognized client ID claim. See "OAuth
   sign-in" in the README.
 - Runtime dependency `jose` 6.2.19, which verifies token signatures.
+- `examples/oauth-local`: try `oauth` mode on your own machine with a local
+  test issuer instead of an identity provider account. The README's Auth0
+  steps now include the same setup with the Auth0 CLI.
 - Experimental Streamable HTTP transport, selected with `MCP_TRANSPORT=http`,
   so that MCP clients on other machines can connect to one shared server at
   `/mcp`. The server keeps no session and serves each request on its own. It
