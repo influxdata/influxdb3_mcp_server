@@ -23,6 +23,9 @@ importers:
       dotenv:
         specifier: 16.6.1
         version: 16.6.1
+      jose:
+        specifier: 6.2.19
+        version: 6.2.19
       zod:
         specifier: 4.6.6
         version: 4.6.6

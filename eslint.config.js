@@ -20,6 +20,7 @@ export default [
         __filename: "readonly",
         global: "readonly",
         fetch: "readonly",
+        AbortSignal: "readonly",
         URL: "readonly",
         URLSearchParams: "readonly",
       },

@@ -11,15 +11,23 @@
  * both served this way on the same endpoint.
  *
  * A caller must present a credential on every request. How it is checked is
- * set by MCP_HTTP_AUTH_MODE, which has no default. The one mode today is
+ * set by MCP_HTTP_AUTH_MODE, which has no default.
+ *
+ * "oauth": the caller signs in with the operator's identity provider and
+ * sends the access token it issued for this server. The server verifies the
+ * token and reaches InfluxDB with the token in its own environment; the
+ * caller's token is never sent on. See http-oauth.ts.
+ *
  * "influxdb-token-passthrough": the caller sends an InfluxDB token as
  * `Authorization: Bearer <token>` and the server uses that token for the
  * request, so InfluxDB enforces what the caller may read or change. The
  * server holds no InfluxDB credential of its own in this mode. Forwarding a
  * caller's token to another service is not allowed by the MCP authorization
  * specification, so this mode is for trusted networks such as air-gapped
- * sites. The InfluxDB host comes from the server's environment only; a
- * client can never choose it.
+ * sites.
+ *
+ * In both modes the InfluxDB host comes from the server's environment only;
+ * a client can never choose it.
  *
  * This listener speaks plain HTTP. Terminate TLS in front of it (ingress,
  * load balancer, or service mesh) before exposing it beyond localhost. The
@@ -40,8 +48,14 @@ import type { AuthInfo } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { loadConfig, McpServerConfig, validateConfig } from "./config.js";
 import { InfluxProductType } from "./helpers/enums/influx-product-types.enum.js";
+import {
+  createOAuthGate,
+  loadOAuthSettings,
+  OAUTH_AUTH_MODE,
+} from "./http-oauth.js";
 import { createServerWithConfig } from "./server/index.js";
 import { InfluxDBMasterService } from "./services/influxdb-master.service.js";
+import { runWithToolCaller } from "./services/telemetry.service.js";
 
 const MCP_PATH = "/mcp";
 const HEALTH_PATH = "/healthz";
@@ -109,18 +123,20 @@ function loadHttpSettings(): HttpSettings {
  * The HTTP transport never guesses how to authenticate callers: the operator
  * must name the mode. Leaving it unset stops startup.
  */
-function requireAuthMode(): typeof PASSTHROUGH_AUTH_MODE {
+function requireAuthMode():
+  | typeof PASSTHROUGH_AUTH_MODE
+  | typeof OAUTH_AUTH_MODE {
   const raw = process.env.MCP_HTTP_AUTH_MODE;
-  if (raw === PASSTHROUGH_AUTH_MODE) {
+  if (raw === PASSTHROUGH_AUTH_MODE || raw === OAUTH_AUTH_MODE) {
     return raw;
   }
   if (!raw) {
     throw new Error(
-      `MCP_HTTP_AUTH_MODE is required for the HTTP transport. The mode available is "${PASSTHROUGH_AUTH_MODE}": each caller sends an InfluxDB token as a bearer token and the server forwards it to InfluxDB. The MCP authorization specification does not allow forwarding a caller's token, so set this mode only on a trusted network, such as an air-gapped site.`,
+      `MCP_HTTP_AUTH_MODE is required for the HTTP transport. Two modes are available. "${OAUTH_AUTH_MODE}": callers sign in with your identity provider, and the server reaches InfluxDB with the token in its own environment. "${PASSTHROUGH_AUTH_MODE}": each caller sends an InfluxDB token as a bearer token and the server forwards it to InfluxDB. The MCP authorization specification does not allow forwarding a caller's token, so set this mode only on a trusted network, such as an air-gapped site.`,
     );
   }
   throw new Error(
-    `MCP_HTTP_AUTH_MODE must be "${PASSTHROUGH_AUTH_MODE}" (got "${raw}")`,
+    `MCP_HTTP_AUTH_MODE must be "${PASSTHROUGH_AUTH_MODE}" or "${OAUTH_AUTH_MODE}" (got "${raw}")`,
   );
 }
 
@@ -141,6 +157,24 @@ function configForCallerToken(token: string): McpServerConfig {
       token,
       management_token: undefined,
     },
+    tools: {
+      profile: process.env.INFLUX_MCP_TOOL_PROFILE
+        ? base.tools.profile
+        : "readonly",
+    },
+  };
+}
+
+/**
+ * Build the configuration for a request in oauth mode. Everything, including
+ * the InfluxDB token, comes from the server's environment: the caller's
+ * access token proves who they are and is never sent to InfluxDB. As above,
+ * the tool profile defaults to readonly.
+ */
+function configForServerCredential(): McpServerConfig {
+  const base = loadConfig();
+  return {
+    ...base,
     tools: {
       profile: process.env.INFLUX_MCP_TOOL_PROFILE
         ? base.tools.profile
@@ -207,6 +241,8 @@ export interface PlaintextExposure {
   influxUrl?: string;
   allowPlaintextListener: boolean;
   allowPlaintextInfluxdb: boolean;
+  /** What callers send to this server. Defaults to "InfluxDB tokens". */
+  callerCredential?: string;
 }
 
 /**
@@ -223,15 +259,16 @@ export function findPlaintextExposure(exposure: PlaintextExposure): {
 } {
   const errors: string[] = [];
   const warnings: string[] = [];
+  const credential = exposure.callerCredential ?? "InfluxDB tokens";
 
   if (!isLoopbackHost(exposure.listenHost)) {
     if (exposure.allowPlaintextListener) {
       warnings.push(
-        "Listening on a non-loopback address over plain HTTP (MCP_HTTP_ALLOW_PLAINTEXT_LISTENER=true). Callers send InfluxDB tokens to this endpoint, so terminate TLS in front of it unless the network is trusted.",
+        `Listening on a non-loopback address over plain HTTP (MCP_HTTP_ALLOW_PLAINTEXT_LISTENER=true). Callers send ${credential} to this endpoint, so terminate TLS in front of it unless the network is trusted.`,
       );
     } else {
       errors.push(
-        `MCP_HTTP_HOST=${exposure.listenHost} would accept callers' InfluxDB tokens over plain HTTP from other machines. Terminate TLS in front of this server (ingress, load balancer, or service mesh) or run it on a trusted network, then set MCP_HTTP_ALLOW_PLAINTEXT_LISTENER=true to confirm.`,
+        `MCP_HTTP_HOST=${exposure.listenHost} would accept callers' ${credential} over plain HTTP from other machines. Terminate TLS in front of this server (ingress, load balancer, or service mesh) or run it on a trusted network, then set MCP_HTTP_ALLOW_PLAINTEXT_LISTENER=true to confirm.`,
       );
     }
   }
@@ -271,18 +308,27 @@ export function findPlaintextExposure(exposure: PlaintextExposure): {
 export async function startHttpServer(): Promise<NodeHttpServer> {
   const settings = loadHttpSettings();
   const authMode = requireAuthMode();
+  const oauth =
+    authMode === OAUTH_AUTH_MODE
+      ? createOAuthGate(loadOAuthSettings())
+      : undefined;
 
   // Fail at startup, not on the first request, when the InfluxDB endpoint or
   // tool profile is misconfigured. The placeholder is never sent anywhere.
-  const startupConfig = configForCallerToken("startup-configuration-check");
+  const startupConfig = oauth
+    ? configForServerCredential()
+    : configForCallerToken("startup-configuration-check");
   validateConfig(startupConfig);
 
   const plaintext = findPlaintextExposure({
     listenHost: settings.host,
     productType: startupConfig.influx.type,
-    influxUrl: startupConfig.influx.url,
+    // In oauth mode the token sent to InfluxDB is the server's own, as it is
+    // over stdio, so only the hop that carries callers' tokens is checked.
+    influxUrl: oauth ? undefined : startupConfig.influx.url,
     allowPlaintextListener: settings.allowPlaintextListener,
     allowPlaintextInfluxdb: settings.allowPlaintextInfluxdb,
+    callerCredential: oauth ? "access tokens" : undefined,
   });
   if (plaintext.errors.length > 0) {
     throw new Error(
@@ -290,15 +336,21 @@ export async function startHttpServer(): Promise<NodeHttpServer> {
     );
   }
 
-  if (process.env.INFLUX_DB_TOKEN || process.env.INFLUX_DB_DATABASE_TOKEN) {
-    console.error(
-      "[MCP] HTTP transport ignores the InfluxDB token in the environment; each caller's bearer token is used instead",
-    );
-  }
-  if (process.env.INFLUX_DB_MANAGEMENT_TOKEN) {
-    console.error(
-      "[MCP] HTTP transport ignores INFLUX_DB_MANAGEMENT_TOKEN; management-plane tools are unavailable in this mode",
-    );
+  if (oauth) {
+    // A provider that answers as a different issuer stops startup here. One
+    // that cannot be reached is a warning: it is asked again on requests.
+    await oauth.warmUp();
+  } else {
+    if (process.env.INFLUX_DB_TOKEN || process.env.INFLUX_DB_DATABASE_TOKEN) {
+      console.error(
+        "[MCP] HTTP transport ignores the InfluxDB token in the environment; each caller's bearer token is used instead",
+      );
+    }
+    if (process.env.INFLUX_DB_MANAGEMENT_TOKEN) {
+      console.error(
+        "[MCP] HTTP transport ignores INFLUX_DB_MANAGEMENT_TOKEN; management-plane tools are unavailable in this mode",
+      );
+    }
   }
 
   function releaseInfluxClient(influxService: InfluxDBMasterService): void {
@@ -321,8 +373,9 @@ export async function startHttpServer(): Promise<NodeHttpServer> {
       if (!token) {
         throw new Error("Request reached the MCP handler without a credential");
       }
+      // In oauth mode that token only identified the caller. It stops here.
       const { server, influxService } = createServerWithConfig(
-        configForCallerToken(token),
+        oauth ? configForServerCredential() : configForCallerToken(token),
       );
       server.onclose = () => releaseInfluxClient(influxService);
       return server;
@@ -338,6 +391,27 @@ export async function startHttpServer(): Promise<NodeHttpServer> {
     const origin = req.headers.origin;
     if (origin && !settings.allowedOrigins.has(origin)) {
       sendRpcError(res, 403, -32000, "Origin not allowed");
+      return;
+    }
+
+    if (oauth) {
+      const checked = await oauth.authenticate(req.headers.authorization);
+      if ("refusal" in checked) {
+        const { status, headers, body } = checked.refusal;
+        res.writeHead(status, headers);
+        res.end(body);
+        return;
+      }
+      const { caller } = checked;
+      req.auth = caller;
+      const subject = caller.extra?.subject;
+      await runWithToolCaller(
+        {
+          subject: typeof subject === "string" ? subject : undefined,
+          clientId: caller.clientId,
+        },
+        () => serveMcp(req, res),
+      );
       return;
     }
 
@@ -368,6 +442,16 @@ export async function startHttpServer(): Promise<NodeHttpServer> {
       sendJson(res, 200, { status: "ok" });
       return;
     }
+    if (oauth?.metadataPaths.has(path)) {
+      // Public by design: it tells a client that has no token yet which
+      // identity provider to sign in with.
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        sendJson(res, 405, { error: "Method not allowed" }, { allow: "GET" });
+        return;
+      }
+      sendJson(res, 200, oauth.metadata, { "cache-control": "max-age=3600" });
+      return;
+    }
     if (path !== MCP_PATH) {
       sendJson(res, 404, { error: "Not found" });
       return;
@@ -396,6 +480,17 @@ export async function startHttpServer(): Promise<NodeHttpServer> {
   console.error(
     `[MCP] InfluxDB 3 MCP Server listening on http://${displayHost}:${port}${MCP_PATH} (Streamable HTTP, auth mode ${authMode})`,
   );
+  if (oauth) {
+    const { issuer, resource, requiredScopes } = oauth.settings;
+    console.error(
+      `[MCP] OAuth: accepting tokens from ${issuer} issued for ${resource.href}${requiredScopes.length > 0 ? ` with scopes ${requiredScopes.join(" ")}` : ""}; InfluxDB is reached with the server's own token`,
+    );
+    if (resource.protocol !== "https:" && !isLoopbackHost(resource.hostname)) {
+      console.error(
+        `[MCP] WARNING: MCP_OAUTH_RESOURCE_URL (${resource.href}) is not https://. Clients send access tokens to that address, and some refuse to sign in to an http:// server on another machine.`,
+      );
+    }
+  }
   for (const warning of plaintext.warnings) {
     console.error(`[MCP] WARNING: ${warning}`);
   }

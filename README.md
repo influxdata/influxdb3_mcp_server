@@ -454,8 +454,10 @@ Set `MCP_TRANSPORT=http` to serve MCP over
 [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports)
 instead, so that clients on other machines can connect to one shared server.
 This mode is experimental. It has been checked with the `readonly` profile
-against InfluxDB 3 Enterprise and InfluxDB 3 Cloud. Other products and
-profiles are untested over HTTP.
+against InfluxDB 3 Enterprise and InfluxDB 3 Cloud. Sign-in in the `oauth`
+mode has been checked against InfluxDB 3 Enterprise only, with Auth0 and
+Claude Code. Other products, profiles, identity providers, and clients are
+untested over HTTP.
 
 ```env
 MCP_TRANSPORT=http
@@ -473,8 +475,93 @@ answers `GET` and `DELETE` with `405`.
 ##### Authentication mode
 
 `MCP_HTTP_AUTH_MODE` is required and has no default. The server refuses to
-start in HTTP mode until you set it. The one mode available is
-`influxdb-token-passthrough`:
+start in HTTP mode until you set it. Two modes are available:
+
+| Mode                         | A client presents                           | The server reaches InfluxDB with      | Use it when                                      |
+| ---------------------------- | ------------------------------------------- | ------------------------------------- | ------------------------------------------------ |
+| `oauth`                      | An access token from your identity provider | The token in the server's environment | You have an identity provider.                   |
+| `influxdb-token-passthrough` | Its own InfluxDB token                      | That client's token                   | The network is trusted and has no such provider. |
+
+###### OAuth sign-in (`oauth`)
+
+In this mode the server is an OAuth resource server, as the
+[MCP authorization specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
+describes. People sign in with your identity provider from their MCP client.
+The server issues no tokens and has no sign-in pages of its own.
+
+```env
+MCP_TRANSPORT=http
+MCP_HTTP_AUTH_MODE=oauth
+MCP_OAUTH_ISSUER=https://YOUR_TENANT.us.auth0.com/
+MCP_OAUTH_RESOURCE_URL=https://mcp.example.com/mcp
+INFLUX_DB_PRODUCT_TYPE=enterprise
+INFLUX_DB_INSTANCE_URL=https://influxdb.internal:8181/
+INFLUX_DB_TOKEN=<the token the server uses for every signed-in person>
+```
+
+- A request without a valid access token gets a `401` that points the client
+  to `/.well-known/oauth-protected-resource/mcp`. That document names your
+  identity provider, and the client starts the sign-in from there.
+- The server checks the token on every request: its signature against the
+  keys your identity provider publishes, its issuer, its expiry, and its
+  audience, which must be `MCP_OAUTH_RESOURCE_URL`. If
+  `MCP_OAUTH_REQUIRED_SCOPES` is set, a token without those scopes gets a
+  `403`.
+- The client's token is never sent to InfluxDB. The server reaches InfluxDB
+  with the token in its own environment, as it does over stdio.
+
+> [!IMPORTANT]
+> Every signed-in person acts with the same InfluxDB token. Your identity
+> provider decides who can sign in. It doesn't decide what each person can
+> read. Give the server a token that has only the permissions all of them
+> should have, such as a read-only token for one database, and limit who can
+> sign in at the identity provider. Tool-call telemetry records who made each
+> call, as `caller_sub` and `caller_client_id`.
+
+Your identity provider must:
+
+- Publish its metadata at a standard address
+  (`/.well-known/oauth-authorization-server` or
+  `/.well-known/openid-configuration`). The `issuer` in that document must
+  equal `MCP_OAUTH_ISSUER` exactly, including any trailing slash.
+- Issue access tokens that are signed JWTs (RS256, ES256, or another
+  public-key algorithm) whose audience is `MCP_OAUTH_RESOURCE_URL`. MCP
+  clients ask for that audience with the `resource` parameter
+  ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707.html)). Opaque tokens
+  aren't supported.
+- Know your MCP clients, through a client ID you registered for them, a
+  Client ID Metadata Document, or Dynamic Client Registration.
+
+For example, with [Auth0](https://auth0.com/ai/docs/mcp):
+
+1. Create an API whose identifier is the value of `MCP_OAUTH_RESOURCE_URL`,
+   signed with RS256.
+2. In the tenant's advanced settings, turn on **Resource Parameter
+   Compatibility Profile**, so that Auth0 issues the token for the `resource`
+   an MCP client asks for.
+3. Create a Native application for your MCP client, and add the client's
+   callback address to its allowed callback URLs. For Claude Code that is
+   `http://localhost:PORT/callback`, with the port you pass as
+   `--callback-port`.
+4. Allow that application to use the API. In the API's settings, under
+   **Application Access Policy**, set **User-Delegated Access** to **All apps
+   allowed**, or keep **Per-app authorization** and grant the application
+   user-delegated access on the API's **Application Access** tab. Without
+   this, Auth0 refuses the sign-in and says the client
+   `is not authorized to access resource server`.
+5. Set `MCP_OAUTH_ISSUER` to `https://YOUR_TENANT.REGION.auth0.com/`, with
+   the trailing slash.
+
+The API identifier can't be changed after you create the API. If it differs
+from `MCP_OAUTH_RESOURCE_URL` by even one character, Auth0 refuses the
+sign-in with `Service not found`.
+
+At startup the server asks the identity provider for its signing keys. If the
+provider answers under a different issuer name, the server refuses to start
+and prints the value to use. If the provider can't be reached, the server
+starts with a warning and answers `503` to signed-in requests until it can.
+
+###### InfluxDB token pass-through (`influxdb-token-passthrough`)
 
 - Each client sends its own InfluxDB token as `Authorization: Bearer <token>`
   on every request. A request without one gets a `401`.
@@ -489,9 +576,9 @@ start in HTTP mode until you set it. The one mode available is
 > which requires a server to accept only tokens issued for it and not to
 > forward a client's token to another service. Use it only on a network you
 > trust, such as an air-gapped site, and with MCP clients you trust to hold
-> InfluxDB tokens. The server has no OAuth sign-in mode yet.
+> InfluxDB tokens. Where you have an identity provider, use `oauth` instead.
 
-In HTTP mode:
+###### In both modes
 
 - The MCP endpoint is `/mcp`. `/healthz` reports that the process is running;
   it needs no credential and doesn't contact InfluxDB.
@@ -499,22 +586,26 @@ In HTTP mode:
   unless you allow it. See [Encryption checks at startup](#encryption-checks-at-startup).
 - The InfluxDB endpoint comes from the server's environment. A client can't
   choose or change it.
-- `INFLUX_DB_TOKEN` and `INFLUX_DB_MANAGEMENT_TOKEN` in the server's
-  environment are ignored. Tools that need a management token (Cloud Dedicated
-  and Clustered database and token administration) aren't available.
+- In `influxdb-token-passthrough` mode, `INFLUX_DB_TOKEN` and
+  `INFLUX_DB_MANAGEMENT_TOKEN` in the server's environment are ignored. Tools
+  that need a management token (Cloud Dedicated and Clustered database and
+  token administration) aren't available.
 - `INFLUX_MCP_TOOL_PROFILE` defaults to `readonly`, instead of `operator`. Set
   it explicitly to advertise more tools.
 - `load_database_context` reads the `context/` directory of the server, so all
   clients share it.
 
-| Variable                            | Default     | Purpose                                                                   |
-| ----------------------------------- | ----------- | ------------------------------------------------------------------------- |
-| `MCP_HTTP_AUTH_MODE`                | none        | Required. `influxdb-token-passthrough` is the one mode available.         |
-| `MCP_HTTP_HOST`                     | `127.0.0.1` | Address to listen on. Use `0.0.0.0` in a container.                       |
-| `MCP_HTTP_PORT`                     | `3000`      | Port to listen on.                                                        |
-| `MCP_HTTP_ALLOWED_ORIGINS`          | none        | Comma-separated browser origins to accept. Other origins get a `403`.     |
-| `MCP_HTTP_ALLOW_PLAINTEXT_LISTENER` | `false`     | Allow listening beyond `localhost` over plain HTTP. See the next section. |
-| `MCP_HTTP_ALLOW_PLAINTEXT_INFLUXDB` | `false`     | Allow an `http://` InfluxDB URL on another machine. See the next section. |
+| Variable                            | Default     | Purpose                                                                                                           |
+| ----------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------- |
+| `MCP_HTTP_AUTH_MODE`                | none        | Required. `oauth` or `influxdb-token-passthrough`.                                                                |
+| `MCP_OAUTH_ISSUER`                  | none        | `oauth` mode, required. Your identity provider's issuer URL, exactly as the provider publishes it.                |
+| `MCP_OAUTH_RESOURCE_URL`            | none        | `oauth` mode, required. The URL clients use to reach this server, ending in `/mcp`. Tokens must be issued for it. |
+| `MCP_OAUTH_REQUIRED_SCOPES`         | none        | `oauth` mode. Scopes every token must carry, separated by spaces or commas.                                       |
+| `MCP_HTTP_HOST`                     | `127.0.0.1` | Address to listen on. Use `0.0.0.0` in a container.                                                               |
+| `MCP_HTTP_PORT`                     | `3000`      | Port to listen on.                                                                                                |
+| `MCP_HTTP_ALLOWED_ORIGINS`          | none        | Comma-separated browser origins to accept. Other origins get a `403`.                                             |
+| `MCP_HTTP_ALLOW_PLAINTEXT_LISTENER` | `false`     | Allow listening beyond `localhost` over plain HTTP. See the next section.                                         |
+| `MCP_HTTP_ALLOW_PLAINTEXT_INFLUXDB` | `false`     | Allow an `http://` InfluxDB URL on another machine. See the next section.                                         |
 
 The server doesn't limit how many requests it serves at once, and a request
 body can be up to 4 MiB. Put rate limiting in a proxy in front of the server.
@@ -543,7 +634,20 @@ connection. `localhost`, loopback addresses, and `host.docker.internal` never
 need an override. Cloud Dedicated always uses `https://` for InfluxDB. The
 stdio transport doesn't run these checks.
 
-To connect Claude Code to a server at `https://mcp.example.com`:
+In `oauth` mode only the client-to-server connection is checked. The token
+sent to InfluxDB is the server's own, as it is over stdio, so
+`MCP_HTTP_ALLOW_PLAINTEXT_INFLUXDB` has no effect.
+
+To connect Claude Code to a server at `https://mcp.example.com` in `oauth`
+mode, with a client ID you registered at your identity provider:
+
+```bash
+claude mcp add --transport http influxdb https://mcp.example.com/mcp \
+  --client-id YOUR_CLIENT_ID --callback-port 8080
+```
+
+Then run `/mcp` in Claude Code and sign in. In `influxdb-token-passthrough`
+mode, send the InfluxDB token instead:
 
 ```bash
 claude mcp add --transport http influxdb https://mcp.example.com/mcp \
