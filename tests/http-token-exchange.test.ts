@@ -465,7 +465,7 @@ describe("HTTP transport in oauth mode with per-user InfluxDB access", () => {
       "503 when the provider answers without a token",
       { status: 200, body: { token_type: "Bearer" } },
       503,
-      "rejected this server's token exchange request",
+      "without an access_token whose token_type is Bearer",
     ],
   ])("answers %s", async (_name, reply, status, operatorHint) => {
     const { issuer, influx, mcp } = await start();
@@ -660,7 +660,7 @@ describe("token exchange settings", () => {
 });
 
 describe("token exchanger", () => {
-  async function setUp() {
+  async function setUp(clientSecret = CLIENT_SECRET) {
     const issuer = await startExchangeIssuer();
     started.push(issuer);
     const oauth: OAuthSettings = {
@@ -672,7 +672,7 @@ describe("token exchanger", () => {
     const exchanger = createTokenExchanger(oauth, {
       influxdbAudience: INFLUXDB_AUDIENCE,
       clientId: CLIENT_ID,
-      clientSecret: CLIENT_SECRET,
+      clientSecret,
       scopes: [],
     });
     const hints = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -830,16 +830,50 @@ describe("token exchanger", () => {
     expect(issuer.exchanges).toHaveLength(1002);
   }, 30_000);
 
-  it("refuses a token that is not a bearer token", async () => {
-    const { issuer, exchanger } = await setUp();
+  it.each([
+    ["names a token type other than Bearer", { token_type: "N_A" }],
+    ["names no token type", {}],
+  ])("refuses an answer that %s", async (_name, tokenType) => {
+    const { issuer, exchanger, hints } = await setUp();
     issuer.replyWith(() => ({
       status: 200,
-      body: { access_token: "something", token_type: "N_A" },
+      body: { access_token: "something", expires_in: 600, ...tokenType },
     }));
 
     const result = await exchanger.exchange(caller("caller-a"));
 
     expect("refusal" in result && result.refusal.status).toBe(503);
+    expect(hints.mock.calls.flat().join("\n")).toContain(
+      "without an access_token whose token_type is Bearer",
+    );
+  });
+
+  it("logs none of the provider's own text when its error echoes the request", async () => {
+    const secret = "s3cr+et/=";
+    const { issuer, exchanger, hints } = await setUp(secret);
+    issuer.replyWith((form) => ({
+      status: 400,
+      body: {
+        error: `bad_request&${form.toString()}`,
+        error_description: `could not parse ${form.toString()}`,
+      },
+    }));
+
+    const result = await exchanger.exchange(caller("caller token/value+1"));
+
+    expect("refusal" in result && result.refusal.status).toBe(503);
+    const logged = hints.mock.calls.flat().join("\n");
+    expect(logged).toContain("token exchange request: HTTP 400");
+    for (const leaked of [
+      secret,
+      encodeURIComponent(secret),
+      "caller token/value+1",
+      "caller+token",
+      "could not parse",
+      "bad_request",
+    ]) {
+      expect(logged).not.toContain(leaked);
+    }
   });
 
   it("keeps the caller's token and the client secret out of the operator log", async () => {
