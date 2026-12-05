@@ -106,6 +106,24 @@ The `time` column is an ISO 8601 string.
 Any other timestamp column, such as a `date_bin` result, is a number of epoch milliseconds.
 An integer too large to represent exactly as a JSON number is a string.
 
+### Result size cap for `execute_query`
+
+The deprecated `execute_query` tool has no row bound of its own, so one query
+can return megabytes and fill an LLM client's context. The server caps what it
+returns:
+
+| Variable                      | Default | Meaning                                       |
+| ----------------------------- | ------- | --------------------------------------------- |
+| `INFLUX_MCP_MAX_ROWS`         | `500`   | Rows per result, counted across all series.   |
+| `INFLUX_MCP_MAX_RESULT_CHARS` | `50000` | Characters of the serialized result. `0` off. |
+
+A result over either limit is cut to whole rows and starts with a
+`RESULT TRUNCATED` notice that gives the returned and total row counts and
+tells the caller to aggregate, add a smaller `LIMIT`, or narrow the time range.
+The dropped rows cannot be fetched afterwards. Set a variable to `0` to turn
+that limit off. The JSON in the response is compact, not indented. `query_sql`
+and `query_influxql` keep their own `maxRows` bound.
+
 ### Discovery
 
 `list_databases` returns what the server lists, with `visibility: "unknown"`,
