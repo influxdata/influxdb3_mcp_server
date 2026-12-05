@@ -16,6 +16,10 @@ import {
   loadOAuthSettings,
   OAUTH_AUTH_MODE,
 } from "./http-oauth.js";
+import {
+  createTokenExchanger,
+  loadTokenExchangeSettings,
+} from "./http-token-exchange.js";
 import { createServerWithConfig } from "./server/index.js";
 import { runWithToolCaller } from "./services/telemetry.service.js";
 import type { ToolCaller } from "./services/telemetry.service.js";
@@ -99,9 +103,13 @@ function requireAuthMode(): HttpAuthMode {
   );
 }
 
-function loadHttpConfig(authMode: HttpAuthMode): McpServerConfig {
+function loadHttpConfig(
+  authMode: HttpAuthMode,
+  perUserInfluxdbTokens = false,
+): McpServerConfig {
   const base = loadConfig();
-  const usesServerCredentials = authMode === OAUTH_AUTH_MODE;
+  const usesServerCredentials =
+    authMode === OAUTH_AUTH_MODE && !perUserInfluxdbTokens;
   return {
     ...base,
     influx: {
@@ -280,24 +288,54 @@ async function configureHttpAuthentication(
   if (mode === OAUTH_AUTH_MODE) {
     const oauthSettings = loadOAuthSettings();
     const oauth = createOAuthGate(oauthSettings);
-    const config = loadHttpConfig(mode);
-    const plaintextWarnings = checkHttpStartup(
-      settings,
-      configForRequest(config),
-      { listenerCredentialLabel: "access tokens" },
-    );
+    const exchangeSettings = loadTokenExchangeSettings();
+    const exchanger = exchangeSettings
+      ? createTokenExchanger(oauthSettings, exchangeSettings)
+      : undefined;
+    const config = loadHttpConfig(mode, exchanger !== undefined);
+    if (exchanger && config.influx.type !== InfluxProductType.Enterprise) {
+      throw new Error(
+        `MCP_OAUTH_INFLUXDB_AUDIENCE needs INFLUX_DB_PRODUCT_TYPE=${InfluxProductType.Enterprise} (got "${config.influx.type}"). Per-user access sends each signed-in person's own token to InfluxDB, which only InfluxDB 3 Enterprise with OAuth user authentication accepts. Remove MCP_OAUTH_INFLUXDB_AUDIENCE to reach InfluxDB with the server's own token instead.`,
+      );
+    }
+    const plaintextWarnings = exchanger
+      ? checkHttpStartup(
+          settings,
+          configForRequest(config, CONFIG_VALIDATION_TOKEN),
+          {
+            influxUrl: config.influx.url,
+            listenerCredentialLabel: "access tokens",
+          },
+        )
+      : checkHttpStartup(settings, configForRequest(config), {
+          listenerCredentialLabel: "access tokens",
+        });
     await oauth.checkIssuerMetadata();
+    await exchanger?.checkIssuerMetadata();
+    if (
+      exchanger &&
+      (process.env.INFLUX_DB_TOKEN || process.env.INFLUX_DB_DATABASE_TOKEN)
+    ) {
+      console.error(
+        "[MCP] HTTP transport ignores the InfluxDB token in the environment; each signed-in person reaches InfluxDB with a token issued for them (MCP_OAUTH_INFLUXDB_AUDIENCE is set)",
+      );
+    }
     return {
       async authenticate(header) {
         const result = await oauth.authenticate(header);
         if ("refusal" in result) return result;
-        return { ...result, config: configForRequest(config) };
+        if (!exchanger) {
+          return { ...result, config: configForRequest(config) };
+        }
+        const exchanged = await exchanger.exchange(result.caller);
+        if ("refusal" in exchanged) return exchanged;
+        return { ...result, config: configForRequest(config, exchanged.token) };
       },
       metadataForPath: oauth.metadataForPath,
       reportListening() {
         const { issuer, resource, audience, requiredScopes } = oauthSettings;
         console.error(
-          `[MCP] OAuth: accepting tokens from ${issuer} issued for ${audience}${requiredScopes.length > 0 ? ` with scopes ${requiredScopes.join(" ")}` : ""}; InfluxDB is reached with the server's own token`,
+          `[MCP] OAuth: accepting tokens from ${issuer} issued for ${audience}${requiredScopes.length > 0 ? ` with scopes ${requiredScopes.join(" ")}` : ""}; ${exchangeSettings ? `InfluxDB is reached as each signed-in person, with a token exchanged for ${exchangeSettings.influxdbAudience}` : "InfluxDB is reached with the server's own token"}`,
         );
         if (
           resource.protocol !== "https:" &&

@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Per-user InfluxDB access in the HTTP transport's `oauth` mode, for InfluxDB
+  3 Enterprise with OAuth user authentication. When
+  `MCP_OAUTH_INFLUXDB_AUDIENCE` is set, the server exchanges each caller's
+  verified access token at the identity provider for one issued for InfluxDB
+  and for the same person (RFC 8693 token exchange), and reaches InfluxDB
+  with that token, so each person's Enterprise role applies. It needs
+  `MCP_OAUTH_CLIENT_ID` and `MCP_OAUTH_CLIENT_SECRET`, and takes optional
+  `MCP_OAUTH_INFLUXDB_SCOPES`. The server ignores `INFLUX_DB_TOKEN` in this
+  configuration and never falls back to a shared token: a failed exchange
+  refuses the request with `503`, `401`, or `403`. Exchanged tokens are kept
+  in memory until shortly before they expire. Without
+  `MCP_OAUTH_INFLUXDB_AUDIENCE`, `oauth` mode behaves as before. See
+  "Per-user InfluxDB access" in the README.
 - OAuth sign-in for the HTTP transport: `MCP_HTTP_AUTH_MODE=oauth`. The
   server acts as an OAuth resource server, as the MCP authorization
   specification describes. Clients sign in with your identity provider, named
