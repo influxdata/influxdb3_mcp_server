@@ -456,8 +456,10 @@ instead, so that clients on other machines can connect to one shared server.
 This mode is experimental. It has been checked with the `readonly` profile
 against InfluxDB 3 Enterprise and InfluxDB 3 Cloud. Sign-in in the `oauth`
 mode has been checked against InfluxDB 3 Enterprise only, with Auth0 and
-Claude Code. Other products, profiles, identity providers, and clients are
-untested over HTTP.
+Claude Code. Per-user InfluxDB access has been checked against InfluxDB 3
+Enterprise 3.12.3, with Auth0 and Claude Code, as one user with the Member
+role. Other products, profiles, identity providers, and clients are untested
+over HTTP.
 
 ```env
 MCP_TRANSPORT=http
@@ -481,6 +483,10 @@ start in HTTP mode until you set it. Two modes are available:
 | ---------------------------- | ------------------------------------------- | ------------------------------------- | ------------------------------------------------ |
 | `oauth`                      | An access token from your identity provider | The token in the server's environment | You have an identity provider.                   |
 | `influxdb-token-passthrough` | Its own InfluxDB token                      | That client's token                   | The network is trusted and has no such provider. |
+
+With InfluxDB 3 Enterprise, `oauth` mode can instead reach InfluxDB as each
+signed-in person. See
+[Per-user InfluxDB access](#per-user-influxdb-access-oauth-with-influxdb-3-enterprise).
 
 ###### OAuth sign-in (`oauth`)
 
@@ -511,7 +517,9 @@ INFLUX_DB_TOKEN=<the token the server uses for every signed-in person>
   with the token in its own environment, as it does over stdio.
 
 > [!IMPORTANT]
-> Every signed-in person acts with the same InfluxDB token. Your identity
+> Unless you turn on
+> [per-user InfluxDB access](#per-user-influxdb-access-oauth-with-influxdb-3-enterprise),
+> every signed-in person acts with the same InfluxDB token. Your identity
 > provider decides who can sign in. It doesn't decide what each person can
 > read. Give the server a token that has only the permissions all of them
 > should have, such as a read-only token for one database, and limit who can
@@ -573,6 +581,94 @@ The server fetches signing keys when token verification needs them. If the
 server can't retrieve the metadata or keys it needs to verify a bearer token,
 it returns `503`.
 
+###### Per-user InfluxDB access (`oauth` with InfluxDB 3 Enterprise)
+
+InfluxDB 3 Enterprise 3.12 and later can
+[authenticate users with your identity provider](https://docs.influxdata.com/influxdb3/enterprise/admin/security/manage-users/).
+When it does, the server can reach InfluxDB as the person who signed in,
+instead of with one shared token, so that each person's Enterprise role
+decides what they can read or change. Set `MCP_OAUTH_INFLUXDB_AUDIENCE` to
+turn this on:
+
+```env
+MCP_TRANSPORT=http
+MCP_HTTP_AUTH_MODE=oauth
+MCP_OAUTH_ISSUER=https://YOUR_TENANT.us.auth0.com/
+MCP_OAUTH_RESOURCE_URL=https://mcp.example.com/mcp
+MCP_OAUTH_INFLUXDB_AUDIENCE=<the audience InfluxDB validates tokens against>
+MCP_OAUTH_CLIENT_ID=<this server's client ID at the identity provider>
+MCP_OAUTH_CLIENT_SECRET=<that client's secret>
+INFLUX_DB_PRODUCT_TYPE=enterprise
+INFLUX_DB_INSTANCE_URL=https://influxdb.internal:8181/
+```
+
+- On each request the server verifies the caller's access token as described
+  above. It then asks your identity provider to exchange that token for one
+  issued for InfluxDB and for the same person
+  ([RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html) token exchange),
+  and sends the new token to InfluxDB.
+- The caller's own token is never sent to InfluxDB. It was issued for this
+  server, and InfluxDB refuses a token issued for another audience.
+- The server holds no InfluxDB token. `INFLUX_DB_TOKEN` in its environment is
+  ignored, with a log line at startup. If the exchange fails, the request is
+  refused. The server never falls back to a shared token.
+- InfluxDB decides what each person can do. A person must exist as a user in
+  Enterprise, with an OAuth ID equal to the `sub` claim of their token. A
+  person who signed in but isn't a user in Enterprise gets an InfluxDB
+  authentication error on their first tool call.
+- `INFLUX_MCP_TOOL_PROFILE` still decides which tools the server advertises.
+  InfluxDB then allows or denies each call by the person's role.
+- The server keeps each exchanged token in memory and reuses it until one
+  minute before it expires, or before the caller's own token expires,
+  whichever is earlier. It keeps at most 1000, and each replica keeps its
+  own. A person you remove at the identity provider can therefore keep
+  working until those tokens expire, so set a short token lifetime at the
+  identity provider for both APIs.
+
+The server refuses to start in this configuration when
+`INFLUX_DB_PRODUCT_TYPE` isn't `enterprise`, when `MCP_OAUTH_CLIENT_ID` or
+`MCP_OAUTH_CLIENT_SECRET` is missing, when either of them is set without
+`MCP_OAUTH_INFLUXDB_AUDIENCE`, or when the identity provider's metadata has no
+`token_endpoint`.
+
+When an exchange fails, the client gets one of these answers and nothing is
+sent to InfluxDB:
+
+| The identity provider                                                       | The client gets                                 |
+| --------------------------------------------------------------------------- | ----------------------------------------------- |
+| Can't be reached, times out, or answers `429` or `5xx`                      | `503` with `retry-after`                        |
+| Rejects the server's own client (`invalid_client`) or the request           | `503` with `retry-after`, and a line in the log |
+| No longer accepts the caller's token (`invalid_grant`)                      | `401` with the sign-in challenge                |
+| Doesn't allow the exchange (`access_denied`, `invalid_target`, and similar) | `403`, and a line in the log                    |
+
+Your identity provider must also:
+
+- List a `token_endpoint` in its metadata.
+- Support the token exchange grant with an `audience` parameter, for a client
+  that authenticates with a client ID and secret in the request body.
+- Issue the exchanged token as a bearer access token that InfluxDB accepts.
+
+Microsoft Entra's on-behalf-of flow uses a different grant and isn't
+supported.
+
+For example, with Auth0 and the setup above:
+
+1. Create a second API, for InfluxDB. Its identifier is the value of
+   `MCP_OAUTH_INFLUXDB_AUDIENCE` and of `--oauth-audience` on InfluxDB.
+2. Open the API you created for this server, choose **Add Application**, and
+   create a **Custom API Client**. In that client's settings, turn on **Token
+   Exchange** > **On-Behalf-Of Token Exchange**. Its client ID and client
+   secret are `MCP_OAUTH_CLIENT_ID` and `MCP_OAUTH_CLIENT_SECRET`.
+3. On the InfluxDB API's **Application Access** tab, check that the Custom API
+   Client has user-delegated access.
+4. Start InfluxDB 3 Enterprise with `--user-auth-type oauth`, `--oauth-issuer`
+   set to the value of `MCP_OAUTH_ISSUER`, and `--oauth-audience` set to the
+   InfluxDB API's identifier. Add each person as a user whose OAuth ID is
+   their `sub` at the identity provider.
+
+Auth0 issues the exchanged token with the InfluxDB API's token lifetime,
+which is 24 hours unless you change it in that API's settings.
+
 ###### InfluxDB token pass-through (`influxdb-token-passthrough`)
 
 - Each client sends its own InfluxDB token as `Authorization: Bearer <token>`
@@ -601,7 +697,8 @@ it returns `503`.
 - In `influxdb-token-passthrough` mode, `INFLUX_DB_TOKEN` and
   `INFLUX_DB_MANAGEMENT_TOKEN` in the server's environment are ignored. Tools
   that need a management token (Cloud Dedicated and Clustered database and
-  token administration) aren't available.
+  token administration) aren't available. The same applies in `oauth` mode
+  with per-user InfluxDB access.
 - `INFLUX_MCP_TOOL_PROFILE` defaults to `readonly`, instead of `operator`. Set
   it explicitly to advertise more tools.
 - `load_database_context` reads the `context/` directory of the server, so all
@@ -613,6 +710,10 @@ it returns `503`.
 | `MCP_OAUTH_ISSUER`                  | none        | `oauth` mode, required. Your identity provider's issuer URL, exactly as the provider publishes it.                |
 | `MCP_OAUTH_RESOURCE_URL`            | none        | `oauth` mode, required. The URL clients use to reach this server, ending in `/mcp`. Tokens must be issued for it. |
 | `MCP_OAUTH_REQUIRED_SCOPES`         | none        | `oauth` mode. Scopes every token must carry, separated by spaces or commas.                                       |
+| `MCP_OAUTH_INFLUXDB_AUDIENCE`       | none        | `oauth` mode. Turns on per-user InfluxDB access. The audience InfluxDB 3 Enterprise validates tokens against.     |
+| `MCP_OAUTH_CLIENT_ID`               | none        | Required with `MCP_OAUTH_INFLUXDB_AUDIENCE`. This server's client ID at the identity provider.                    |
+| `MCP_OAUTH_CLIENT_SECRET`           | none        | Required with `MCP_OAUTH_INFLUXDB_AUDIENCE`. That client's secret.                                                |
+| `MCP_OAUTH_INFLUXDB_SCOPES`         | none        | Scopes to ask for in the exchanged token, separated by spaces or commas.                                          |
 | `MCP_HTTP_HOST`                     | `127.0.0.1` | Address to listen on. Use `0.0.0.0` in a container.                                                               |
 | `MCP_HTTP_PORT`                     | `3000`      | Port to listen on.                                                                                                |
 | `MCP_HTTP_ALLOWED_ORIGINS`          | none        | Comma-separated browser origins to accept. Other origins get a `403`.                                             |
@@ -652,6 +753,10 @@ sent to InfluxDB is the server's own, as it is over stdio, so
 an error or a warning when `INFLUX_DB_INSTANCE_URL` is `http://` on another
 machine, and its own token then crosses that network unencrypted. Use an
 `https://` InfluxDB URL unless you trust that network.
+
+With per-user InfluxDB access, each person's own InfluxDB token goes to
+InfluxDB, so both connections are checked, as in `influxdb-token-passthrough`
+mode.
 
 To connect Claude Code to a server at `https://mcp.example.com` in `oauth`
 mode, with a client ID you registered at your identity provider:

@@ -41,7 +41,7 @@ export interface OAuthSettings {
   requiredScopes: string[];
 }
 
-function isLocalHostname(hostname: string): boolean {
+export function isLocalHostname(hostname: string): boolean {
   const name = hostname.toLowerCase().replace(/^\[|\]$/g, "");
   return name === "localhost" || name === "127.0.0.1" || name === "::1";
 }
@@ -113,7 +113,7 @@ export function loadOAuthSettings(
   };
 }
 
-function issuerMetadataUrls(issuer: string): string[] {
+export function issuerMetadataUrls(issuer: string): string[] {
   const { origin, pathname } = new URL(issuer);
   const path = pathname.replace(/\/+$/, "");
   if (!path) {
@@ -249,7 +249,7 @@ function stringClaim(payload: JWTPayload, name: string): string | undefined {
   return typeof value === "string" && value ? value : undefined;
 }
 
-function createHintLog(): (key: string, message: string) => void {
+export function createHintLog(): (key: string, message: string) => void {
   const lastPrinted = new Map<string, number>();
   return (key, message) => {
     const now = Date.now();

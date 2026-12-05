@@ -36,6 +36,7 @@ rules per product type.
 src/index.ts                    ← Entry point: stdio transport (default), or HTTP when MCP_TRANSPORT=http
 src/http-server.ts              ← Streamable HTTP transport: no sessions; each request gets its own server and services. MCP_HTTP_AUTH_MODE picks how callers are checked
 src/http-oauth.ts               ← oauth mode: verifies access tokens from the operator's identity provider, serves the protected resource metadata
+src/http-token-exchange.ts      ← oauth mode with MCP_OAUTH_INFLUXDB_AUDIENCE: exchanges a caller's verified token for one issued for InfluxDB and that person (Enterprise only), caches it in memory
 src/server/index.ts             ← Server factory: config → services → MCP handlers
 src/config.ts                   ← Env loading + validation (per product type)
 src/services/                   ← Domain logic
