@@ -538,3 +538,50 @@ environment. The harness must not have the InfluxDB token:
 For `oauth-not-signed-in`, leave out `headers`. A run that signs in through
 the browser, with `claude mcp add --transport http` and `/mcp`, checks the
 sign-in itself; record it separately from these cases.
+
+Claude Code remembers a failed sign-in by server name,
+in `~/.claude/mcp-needs-auth-cache.json`.
+For a while afterwards, it doesn't connect to a server with that name,
+even one configured with a valid `Authorization` header,
+and reports the server as `needs-auth`.
+Give the server a different name in `oauth-not-signed-in`
+than in the cases that sign in.
+
+#### Scripted HTTP and OAuth runs
+
+`scripts/e2e/run-http-case.mjs` runs one HTTP transport or OAuth case
+through Claude Code, with the setup described above.
+It starts the server on a free port, with a telemetry file for the run.
+For OAuth runs, it starts
+[`examples/oauth-local/issuer.mjs`](examples/oauth-local/README.md)
+as the identity provider,
+and gives the harness that issuer's access token.
+Run it from the repository root after `pnpm run build`,
+with a signed-in `claude` on `PATH`:
+
+```sh
+E2E_INFLUX_URL=http://localhost:8181 E2E_INFLUX_TOKEN=<token> \
+  node scripts/e2e/run-http-case.mjs --product core \
+  --case oauth-ro-parity --transport oauth \
+  --db <database> --table <table> --out e2e-runs/core/oauth-ro-parity-oauth-r1
+```
+
+`E2E_INFLUX_TOKEN` is the token the case calls for.
+In OAuth runs, only the server gets it.
+The script writes `prompt.txt`, `stream.jsonl`, `telemetry.jsonl`,
+the server's stderr, and `record.json` to `--out`.
+It replaces every token in those files with `$TOKEN`.
+`record.json` has the tool calls, the last `query_sql` result,
+and mechanical checks such as the tools offered and the telemetry line count.
+Grade the final answer against the case's expected behavior yourself.
+The script exits 0 only when Claude Code answered and every check passed.
+
+When two `http-ro-parity` runs choose different queries,
+`scripts/e2e/replay-query.mjs` sends one `query_sql` call over stdio
+and over HTTP, with no model, and compares the rows:
+
+```sh
+E2E_INFLUX_URL=http://localhost:8181 E2E_INFLUX_TOKEN=<token> \
+  node scripts/e2e/replay-query.mjs --product core \
+  --db <database> --q "SELECT * FROM <table> LIMIT 5" --out replay.json
+```
