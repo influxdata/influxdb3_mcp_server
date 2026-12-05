@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `examples/oauth-local`: try `oauth` mode on your own machine with a local
   test issuer instead of an identity provider account. The README's Auth0
   steps now include the same setup with the Auth0 CLI.
+- `scripts/e2e/run-http-case.mjs` runs one HTTP transport or OAuth agent
+  eval case through Claude Code and records it, and
+  `scripts/e2e/replay-query.mjs` compares one query over stdio and HTTP. See
+  "Scripted HTTP and OAuth runs" in `AGENT_E2E_TESTS.md`.
 - Experimental Streamable HTTP transport, selected with `MCP_TRANSPORT=http`,
   so that MCP clients on other machines can connect to one shared server at
   `/mcp`. The server keeps no session and serves each request on its own. It
