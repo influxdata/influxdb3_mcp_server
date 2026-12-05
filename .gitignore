@@ -78,3 +78,6 @@ temp/
 
 # examples/oauth-local writes a signed access token here
 access-token.txt
+
+# scripts/e2e/run-http-case.mjs run output; copy graded runs to e2e-results/
+e2e-runs/
