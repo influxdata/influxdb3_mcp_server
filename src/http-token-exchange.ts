@@ -22,7 +22,26 @@ const IDENTITY_PROVIDER_TIMEOUT_MS = 5000;
 const TOKEN_ENDPOINT_DISCOVERY_RETRY_MS = 10_000;
 const STOP_USING_BEFORE_EXPIRY_MS = 60_000;
 const MAX_CACHED_TOKENS = 1000;
-const MAX_LOGGED_PROVIDER_TEXT = 300;
+
+// The only text from a provider's error answer that reaches the log. Anything
+// else it sends, such as a description that echoes the request, is dropped,
+// because that text could carry the caller's token or the client secret.
+const LOGGABLE_PROVIDER_ERRORS = new Set([
+  "access_denied",
+  "consent_required",
+  "interaction_required",
+  "invalid_client",
+  "invalid_grant",
+  "invalid_request",
+  "invalid_scope",
+  "invalid_target",
+  "login_required",
+  "server_error",
+  "temporarily_unavailable",
+  "too_many_requests",
+  "unauthorized_client",
+  "unsupported_grant_type",
+]);
 
 const CALLER_NOT_ALLOWED_ERRORS = new Set([
   "access_denied",
@@ -227,16 +246,6 @@ export function createTokenExchanger(
     cache.set(key, { token, usableUntil });
   }
 
-  function providerText(value: unknown, caller: AuthInfo): string {
-    if (typeof value !== "string" || !value) {
-      return "";
-    }
-    if (value.includes(caller.token) || value.includes(settings.clientSecret)) {
-      return "";
-    }
-    return value.slice(0, MAX_LOGGED_PROVIDER_TEXT);
-  }
-
   async function requestExchange(caller: AuthInfo): Promise<ExchangeOutcome> {
     let endpoint: URL;
     try {
@@ -293,8 +302,8 @@ export function createTokenExchanger(
       status < 300 &&
       typeof token === "string" &&
       token &&
-      (tokenType === undefined ||
-        (typeof tokenType === "string" && tokenType.toLowerCase() === "bearer"))
+      typeof tokenType === "string" &&
+      tokenType.toLowerCase() === "bearer"
     ) {
       const expiry = expiryOf(body, token);
       if (expiry === undefined) {
@@ -309,34 +318,43 @@ export function createTokenExchanger(
       };
     }
 
-    const code = providerText(body.error, caller) || `HTTP ${status}`;
-    const description = providerText(body.error_description, caller);
-    const said = description ? `${code} (${description})` : code;
+    if (status >= 200 && status < 300) {
+      hint(
+        "exchange-no-bearer-token",
+        `the identity provider answered a token exchange without an access_token whose token_type is Bearer, so nothing was sent to InfluxDB. Callers get 503 until this is fixed.`,
+      );
+      return { failure: "provider-unavailable" };
+    }
+
+    const code =
+      typeof body.error === "string" && LOGGABLE_PROVIDER_ERRORS.has(body.error)
+        ? body.error
+        : `HTTP ${status}`;
 
     if (status === 429 || status >= 500) {
       hint(
         "exchange-provider-error",
-        `the identity provider answered ${said} to a token exchange. Callers get 503 until it recovers.`,
+        `the identity provider answered ${code} to a token exchange. Callers get 503 until it recovers.`,
       );
       return { failure: "provider-unavailable" };
     }
     if (code === "invalid_grant") {
       hint(
         "exchange-invalid_grant",
-        `the identity provider did not accept a caller's token for exchange: ${said}. The caller is asked to sign in again.`,
+        `the identity provider did not accept a caller's token for exchange: ${code}. The caller is asked to sign in again.`,
       );
       return { failure: "sign-in-again" };
     }
     if (CALLER_NOT_ALLOWED_ERRORS.has(code)) {
       hint(
         `exchange-${code}`,
-        `the identity provider refused to exchange a caller's token for one issued for ${settings.influxdbAudience}: ${said}. Check that the client in MCP_OAUTH_CLIENT_ID has token exchange turned on, that it is allowed to request tokens for the InfluxDB API on a user's behalf, and that MCP_OAUTH_INFLUXDB_AUDIENCE is that API's identifier.`,
+        `the identity provider refused to exchange a caller's token for one issued for ${settings.influxdbAudience}: ${code}. Check that the client in MCP_OAUTH_CLIENT_ID has token exchange turned on, that it is allowed to request tokens for the InfluxDB API on a user's behalf, and that MCP_OAUTH_INFLUXDB_AUDIENCE is that API's identifier.`,
       );
       return { failure: "not-allowed" };
     }
     hint(
       `exchange-${code}`,
-      `the identity provider rejected this server's token exchange request: ${said}. Check MCP_OAUTH_CLIENT_ID and MCP_OAUTH_CLIENT_SECRET, and that the provider supports the token exchange grant (RFC 8693). Callers get 503 until this is fixed.`,
+      `the identity provider rejected this server's token exchange request: ${code}. Check MCP_OAUTH_CLIENT_ID and MCP_OAUTH_CLIENT_SECRET, and that the provider supports the token exchange grant (RFC 8693). Callers get 503 until this is fixed.`,
     );
     return { failure: "provider-unavailable" };
   }
