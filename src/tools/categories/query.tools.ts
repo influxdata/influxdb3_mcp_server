@@ -7,6 +7,7 @@ import { z } from "zod";
 import { InfluxDBMasterService } from "../../services/influxdb-master.service.js";
 import { McpTool } from "../index.js";
 import { errorResponse, okResponse } from "../response.js";
+import { capQueryResult, loadResultCapLimits } from "../result-cap.js";
 
 const queryFormatSchema = z
   .enum(["json", "jsonl", "csv", "pretty", "parquet"])
@@ -329,6 +330,8 @@ export function createQueryTools(
 
 Execute a SQL query against an InfluxDB database (all versions). Returns results in the specified format (defaults to JSON). On Cloud Dedicated, Cloud Serverless, and Clustered, this tool supports only JSON output. For bounded reads that report completeness, use query_sql.
 
+Result size cap: this tool returns at most INFLUX_MCP_MAX_ROWS rows (default 500) and INFLUX_MCP_MAX_RESULT_CHARS characters (default 50000). A larger result is cut and starts with a RESULT TRUNCATED notice; aggregate, add LIMIT, or narrow the time range instead of repeating the query.
+
 Large Dataset Warning: InfluxDB might contain massive time-series data. Always use COUNT(*) first to check size, then LIMIT/OFFSET for large results (>1000 rows).
 
 Cloud Dedicated/Clustered & Cloud Serverless (v3) Requirements:
@@ -374,12 +377,19 @@ Cloud Dedicated/Clustered & Cloud Serverless (v3) Requirements:
               format: args.format,
             },
           );
-          let resultText = "";
-          if (args.format === "json") {
-            resultText = `Query executed successfully:\n${JSON.stringify(result, null, 2)}`;
-          } else {
-            resultText = `Query executed successfully (${args.format} format):\n${result}`;
-          }
+          const capped = capQueryResult(
+            result,
+            args.format,
+            loadResultCapLimits(),
+          );
+          const heading =
+            args.format === "json"
+              ? "Query executed successfully:"
+              : `Query executed successfully (${args.format} format):`;
+          // The notice comes first so a truncated result cannot be mistaken for a complete one.
+          const resultText = [capped.notice, heading, capped.text]
+            .filter(Boolean)
+            .join("\n");
           return {
             content: [
               {
