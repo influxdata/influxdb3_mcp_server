@@ -678,7 +678,11 @@ supported.
 For example, with Auth0 and the setup above:
 
 1. Create a second API, for InfluxDB. Its identifier is the value of
-   `MCP_OAUTH_INFLUXDB_AUDIENCE` and of `--oauth-audience` on InfluxDB.
+   `MCP_OAUTH_INFLUXDB_AUDIENCE` and of `--oauth-audience` on InfluxDB. In
+   that API's settings, turn on **Allow Skipping User Consent for Verifiable
+   First-Party Clients**. Without it, Auth0 refuses every exchange, the server
+   logs `invalid_request`, and the Auth0 logs show
+   `failed_on_behalf_of_token_exchange` with the reason.
 2. Open the API you created for this server, choose **Add Application**, and
    create a **Custom API Client**. In that client's settings, turn on **Token
    Exchange** > **On-Behalf-Of Token Exchange**. Its client ID and client
