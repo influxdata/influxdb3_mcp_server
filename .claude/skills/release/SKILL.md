@@ -35,12 +35,20 @@ reviewer approves that job in the Actions tab. There are no manual
    git tag -a vX.Y.Z <merge-commit-sha> -m "vX.Y.Z"
    git push origin vX.Y.Z
    ```
+   Check `git remote -v` first: `origin` must fetch from GitHub.
+   A local fetch URL leaves `origin/main` stale, and the tag lands on the wrong commit.
 4. **Publish the release:**
    ```
-   gh release create vX.Y.Z --title "vX.Y.Z" --notes-file <path>
+   gh release create vX.Y.Z --verify-tag --title "vX.Y.Z" --notes-file <path>
    ```
    This fires the release-publish workflow.
-5. **Approve the environment gates** in the Actions run: one for npm, one
+   `--verify-tag` fails if the tag isn't on GitHub, instead of creating one.
+5. **Rebase PRs stacked on the release branch.**
+   The release PR is squash-merged, so a PR based on its branch still carries the release commits.
+   Cherry-pick only that PR's own commits onto the merge commit,
+   run `pnpm run verify:candidate`,
+   and force-push with `--force-with-lease=<branch>:<old-sha>`.
+6. **Approve the environment gates** in the Actions run: one for npm, one
    for Docker Hub. **Docker Hub publish requires sign-off from Platform
    Services Team** — ping them instead of approving that gate directly.
 
