@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in memory until shortly before they expire. Without
   `MCP_OAUTH_INFLUXDB_AUDIENCE`, `oauth` mode behaves as before. See
   "Per-user InfluxDB access" in the README.
+- With per-user InfluxDB access, InfluxDB's refusals name the person's own
+  InfluxDB user. A `401` is `influxdb_identity_rejected` with
+  `recovery: "none"`, not `credential_invalid`: InfluxDB has no user with the
+  person's OAuth ID, or its issuer or audience doesn't match the server's.
+  A `403` keeps `not_found_or_denied`, and `error.fix` says that InfluxDB
+  checked the person's roles. Tests answer from responses recorded from
+  InfluxDB 3 Enterprise 3.12.3 (`tests/fixtures/oauth-roles-3.12.3.json`).
 - OAuth sign-in for the HTTP transport: `MCP_HTTP_AUTH_MODE=oauth`. The
   server acts as an OAuth resource server, as the MCP authorization
   specification describes. Clients sign in with your identity provider, named

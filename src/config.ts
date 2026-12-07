@@ -9,6 +9,8 @@ const CLUSTERED_PLACEHOLDER_ID_FOR_CLOUD_DEDICATED_HANDLERS =
 export interface InfluxConfig {
   url?: string;
   token?: string;
+  /** True when token was exchanged for the signed-in person (HTTP oauth mode). */
+  per_user_token?: boolean;
   management_token?: string;
   type: string;
   account_id?: string;
