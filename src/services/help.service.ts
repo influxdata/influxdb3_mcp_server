@@ -13,6 +13,8 @@ unknown until the corresponding call succeeds. A health or ping denial does not
 mean that permitted database reads are unavailable.
 
 Recovery: inspect error.code and error.recovery. Renew invalid credentials;
+influxdb_identity_rejected means InfluxDB has no user for the signed-in person,
+so follow error.fix and don't sign in again;
 use describe_table or list_tables for schema reference failures. Retry the same
 call only when retryable is true. Unverified server error signatures retain
 recovery=none. EXPLAIN inspects a SQL plan; EXPLAIN ANALYZE executes the query

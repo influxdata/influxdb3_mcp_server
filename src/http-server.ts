@@ -130,12 +130,14 @@ function loadHttpConfig(
 function configForRequest(
   config: McpServerConfig,
   forwardedCallerToken?: string,
+  perUserToken = false,
 ): McpServerConfig {
   return {
     ...config,
     influx: {
       ...config.influx,
       token: forwardedCallerToken ?? config.influx.token,
+      per_user_token: perUserToken,
     },
   };
 }
@@ -329,7 +331,10 @@ async function configureHttpAuthentication(
         }
         const exchanged = await exchanger.exchange(result.caller);
         if ("refusal" in exchanged) return exchanged;
-        return { ...result, config: configForRequest(config, exchanged.token) };
+        return {
+          ...result,
+          config: configForRequest(config, exchanged.token, true),
+        };
       },
       metadataForPath: oauth.metadataForPath,
       reportListening() {

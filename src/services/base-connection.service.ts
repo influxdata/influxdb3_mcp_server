@@ -358,7 +358,12 @@ export class BaseConnectionService {
       token = influxConfig.token || "";
     }
 
-    return HttpClientService.createInfluxClient(host, token, influxConfig.type);
+    return HttpClientService.createInfluxClient(
+      host,
+      token,
+      influxConfig.type,
+      influxConfig.per_user_token === true,
+    );
   }
 
   getConfig(): McpServerConfig {

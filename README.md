@@ -132,7 +132,13 @@ Cardinality estimates aren't supported yet.
 When a call fails, read `error.code`, `error.recovery`, and `error.retryable`:
 
 - A `403` is `not_found_or_denied`. A token without access gets `403` whether
-  or not the database exists.
+  or not the database exists. With
+  [per-user InfluxDB access](#per-user-influxdb-access-oauth-with-influxdb-3-enterprise),
+  `error.fix` says that InfluxDB checked the person's own roles.
+- A `401` is `credential_invalid`, with `recovery: "renew_credential"`. With
+  per-user InfluxDB access, it is `influxdb_identity_rejected`, with
+  `recovery: "none"`: the token was just issued for InfluxDB, so a new one
+  gets the same answer.
 - A `404` is `not_found`.
 - A SQL query that names an unknown table has `recovery: "fix_reference"`.
   Call `list_tables` or `describe_table` for the right name.
@@ -638,8 +644,11 @@ INFLUX_DB_INSTANCE_URL=https://influxdb.internal:8181/
   refused. The server never falls back to a shared token.
 - InfluxDB decides what each person can do. A person must exist as a user in
   Enterprise, with an OAuth ID equal to the `sub` claim of their token. A
-  person who signed in but isn't a user in Enterprise gets an InfluxDB
-  authentication error on their first tool call.
+  person who signed in but isn't a user in Enterprise gets
+  `influxdb_identity_rejected` on their first tool call. Enterprise answers
+  `401` to that person, the same answer it gives a token it can't verify. So
+  the same code also means that the issuer or audience set on InfluxDB
+  doesn't match this server's settings.
 - `INFLUX_MCP_TOOL_PROFILE` still decides which tools the server advertises.
   InfluxDB then allows or denies each call by the person's role.
 - The server keeps each exchanged token in memory and reuses it until one

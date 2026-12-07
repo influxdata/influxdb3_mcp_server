@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, Server } from "node:http";
 import { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -892,5 +892,170 @@ describe("token exchanger", () => {
     expect(logged).toContain("invalid_request");
     expect(logged).not.toContain("caller-token-value");
     expect(logged).not.toContain(CLIENT_SECRET);
+  });
+});
+
+interface RecordedCase {
+  principal: string;
+  sub: string | null;
+  token: string;
+  request: { method: string; path: string; body?: string };
+  response: { status: number; content_type: string | null; body: unknown };
+}
+
+const ROLE_FIXTURE: { cases: RecordedCase[] } = JSON.parse(
+  readFileSync(
+    resolve(import.meta.dirname, "fixtures/oauth-roles-3.12.3.json"),
+    "utf8",
+  ),
+);
+
+/** The database a recorded or live request names, from its query or body. */
+function requestedDatabase(path: string, body?: string): string | undefined {
+  const query = new URL(path, "http://influxdb").searchParams.get("db");
+  if (query) return query;
+  try {
+    return JSON.parse(body ?? "").db;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Answers as InfluxDB 3 Enterprise 3.12.3 answered each OAuth user in
+ * tests/fixtures/oauth-roles-3.12.3.json, picked by the exchanged token's
+ * sub, the route, and the database.
+ */
+async function startRecordedEnterprise(): Promise<RecordingInfluxDB> {
+  const authorizationHeaders: string[] = [];
+  const valid = ROLE_FIXTURE.cases.filter((c) => c.token === "valid");
+  const server = createServer((req, res) => {
+    const authorization = req.headers.authorization ?? "";
+    authorizationHeaders.push(authorization);
+    let raw = "";
+    req.on("data", (chunk: Buffer) => (raw += chunk.toString("utf8")));
+    req.on("end", () => {
+      const sub = decodeJwt(authorization.replace(/^Bearer /, "")).sub;
+      const principal =
+        valid.find((c) => c.sub === sub)?.principal ?? "unknown";
+      const path = new URL(req.url || "/", "http://influxdb").pathname;
+      const db = requestedDatabase(req.url || "/", raw);
+      const match = valid.find(
+        (c) =>
+          c.principal === principal &&
+          c.request.method === req.method &&
+          new URL(c.request.path, "http://influxdb").pathname === path &&
+          requestedDatabase(c.request.path, c.request.body) === db,
+      );
+      if (!match) {
+        res.writeHead(599, { "content-type": "text/plain" });
+        res.end(`no recorded answer for ${principal} ${req.method} ${path}`);
+        return;
+      }
+      const { status, content_type, body } = match.response;
+      res.writeHead(status, {
+        ...(content_type && { "content-type": content_type }),
+        "x-influxdb-version": "3.12.3",
+        "x-influxdb-build": "Enterprise",
+      });
+      res.end(typeof body === "string" ? body : JSON.stringify(body));
+    });
+  });
+  const port = await listen(server);
+  return {
+    url: `http://127.0.0.1:${port}/`,
+    authorizationHeaders,
+    close: () => close(server),
+  };
+}
+
+describe("per-user InfluxDB access: answers recorded from Enterprise 3.12.3", () => {
+  async function callAs(sub: string, name: string, args: object) {
+    const issuer = await startExchangeIssuer();
+    started.push(issuer);
+    const influx = await startRecordedEnterprise();
+    started.push(influx);
+    const mcp = await startPerUserMcpServer({
+      MCP_OAUTH_ISSUER: issuer.issuer,
+      INFLUX_DB_INSTANCE_URL: influx.url,
+      INFLUX_MCP_TOOL_PROFILE: "readwrite",
+    });
+    started.push(mcp);
+    const client = new Client({ name: "roles-test-client", version: "1.0.0" });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(mcp.url), {
+        requestInit: {
+          headers: {
+            Authorization: `Bearer ${await issuer.token(mcp.resource, { sub })}`,
+          },
+        },
+      }),
+    );
+    openClients.push(client);
+    const result = await client.callTool({ name, arguments: args });
+    const content = result.content as { type: string; text: string }[];
+    const text = content.filter((item) => item.type === "text").at(-1)!.text;
+    // A successful write answers in plain text, not a JSON envelope.
+    return result.isError ? JSON.parse(text) : { ok: true, text };
+  }
+  const readA = { db: "mcp_roles_a", q: "SELECT host, cpu, time FROM metrics" };
+
+  it("returns the rows a role allows", async () => {
+    const body = await callAs("e2e|reader", "query_sql", readA);
+
+    expect(body.ok).toBe(true);
+    expect(body.text).toMatch(/"cpu":\s*22/);
+  });
+
+  it("explains a denial by the person's own roles", async () => {
+    const body = await callAs("e2e|reader", "query_sql", {
+      ...readA,
+      db: "mcp_roles_b",
+    });
+
+    expect(body.ok).toBe(false);
+    expect(body.error).toMatchObject({
+      code: "not_found_or_denied",
+      status: 403,
+      recovery: "none",
+    });
+    expect(body.error.fix).toContain("your own InfluxDB user's roles");
+  });
+
+  it("lists no databases for a user with no roles", async () => {
+    const body = await callAs("e2e|no-roles", "list_databases", {});
+
+    expect(body.ok).toBe(true);
+    expect(body.text).not.toContain("mcp_roles_a");
+  });
+
+  it("tells a person InfluxDB doesn't know that signing in again won't help", async () => {
+    const body = await callAs("e2e|unknown", "query_sql", readA);
+
+    expect(body.ok).toBe(false);
+    expect(body.error).toMatchObject({
+      code: "influxdb_identity_rejected",
+      access_outcome: "influxdb_identity_rejected",
+      recovery: "none",
+      retryable: false,
+      status: 401,
+    });
+    expect(body.error.fix).toContain("--oauth-id");
+  });
+
+  it("explains a refused write by the person's own roles", async () => {
+    const write = {
+      database: "mcp_roles_a",
+      data: "metrics,host=a cpu=11.5 1796400000",
+      precision: "second",
+    };
+
+    const refused = await callAs("e2e|reader", "write_line_protocol", write);
+    const written = await callAs("e2e|writer", "write_line_protocol", write);
+
+    expect(refused.ok).toBe(false);
+    expect(refused.error.code).toBe("not_found_or_denied");
+    expect(refused.error.fix).toContain("don't allow writing");
+    expect(written.ok).toBe(true);
   });
 });
