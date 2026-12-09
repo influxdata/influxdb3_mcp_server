@@ -6,16 +6,9 @@
 //     --cli "docker exec -e INFLUXDB3_AUTH_TOKEN mcp-roles influxdb3" \
 //     --cli-host http://127.0.0.1:8181
 //
-// The script is the identity provider. It starts an issuer, waits for an
-// Enterprise node that trusts it, sets up databases, roles, and users, and
-// then sends the requests the MCP server sends after a token exchange, as
-// each user and with broken tokens. It writes every answer to --out.
-//
 // Start or restart the node after the script starts: the node fetches the
 // issuer's keys when it starts. Role authoring must be on
-// (INFLUXDB3_RBAC_AUTHORING_DISABLED=false). Objects that already exist are
-// kept, so a failed capture can run again. The script creates mcp_roles_a,
-// mcp_roles_b, two roles, and three users.
+// (INFLUXDB3_RBAC_AUTHORING_DISABLED=false).
 //
 // Options:
 //   --influx-url        the node, as this script reaches it (default http://127.0.0.1:8181)
@@ -63,7 +56,6 @@ const AUDIENCE = opt.audience;
 const EXCHANGE_CLIENT = "mcp-server-exchange-client";
 const KID = "capture-key-1";
 
-// Fixed data, so query answers are the same on every capture.
 const DATA = {
   mcp_roles_a: [
     "metrics,host=a cpu=11.5 1796400000",
@@ -76,7 +68,6 @@ const ROLES = {
   mcp_roles_a_reader: "db:mcp_roles_a:read",
   mcp_roles_a_writer: "db:mcp_roles_a:read,write",
 };
-// Each principal is an OAuth subject. "unknown" has no user on the node.
 const PRINCIPALS = {
   reader: { sub: "e2e|reader", role: "mcp_roles_a_reader" },
   writer: { sub: "e2e|writer", role: "mcp_roles_a_writer" },
@@ -85,7 +76,7 @@ const PRINCIPALS = {
 };
 
 const SELECT = "SELECT host, cpu, time FROM metrics ORDER BY time";
-const REQUESTS = {
+const READS = {
   list_databases: {
     method: "GET",
     path: "/api/v3/configure/database?format=json",
@@ -106,15 +97,17 @@ const REQUESTS = {
     method: "GET",
     path: `/query?${new URLSearchParams({ db: "mcp_roles_a", q: "SELECT cpu FROM metrics" })}`,
   },
-  // Writes the first fixed point again, so repeating it changes nothing.
+  ping: { method: "GET", path: "/ping" },
+};
+const WRITES = {
   write_permitted_database: {
     method: "POST",
     path: "/api/v3/write_lp?db=mcp_roles_a&precision=second",
     contentType: "text/plain; charset=utf-8",
     body: DATA.mcp_roles_a[0],
   },
-  ping: { method: "GET", path: "/ping" },
 };
+const REQUESTS = { ...READS, ...WRITES };
 function queryV3(path, db, q) {
   return {
     method: "POST",
@@ -128,7 +121,6 @@ function queryV3(path, db, q) {
 const adminToken = readAdminToken(opt["admin-token-file"]);
 const secrets = new Set([adminToken]);
 
-// --- issuer -----------------------------------------------------------------
 const { publicKey, privateKey } = await generateKeyPair("RS256");
 const other = await generateKeyPair("RS256");
 const jwks = {
@@ -168,8 +160,6 @@ await new Promise((ok, no) => {
   issuer.listen(Number(opt.port), opt["listen-host"], ok);
 });
 
-// A token shaped like the one an exchange returns: issued for InfluxDB, to
-// the person, acting through the MCP server's client.
 async function mint(
   sub,
   { audience = AUDIENCE, iss = ISSUER, expiresIn = 600, key = privateKey } = {},
@@ -213,7 +203,6 @@ try {
   issuer.close();
 }
 
-// --- steps ------------------------------------------------------------------
 async function waitForNode(seconds) {
   const deadline = Date.now() + seconds * 1000;
   // The node fetches the issuer's keys when it starts. Waiting for that
@@ -226,9 +215,7 @@ async function waitForNode(seconds) {
         headers: { authorization: `Bearer ${adminToken}` },
       });
       if (res.ok && fetchedKeys) return;
-    } catch {
-      // not listening yet
-    }
+    } catch {}
     await sleep(1000);
   }
   fail(
@@ -237,10 +224,9 @@ async function waitForNode(seconds) {
 }
 
 function setUp() {
-  for (const db of Object.keys(DATA)) cli(["create", "database", db]);
+  for (const db of Object.keys(DATA)) createUnlessExists(["database", db]);
   for (const [name, permission] of Object.entries(ROLES)) {
-    cli([
-      "create",
+    createUnlessExists([
       "role",
       name,
       "--description",
@@ -252,8 +238,7 @@ function setUp() {
   for (const p of Object.values(PRINCIPALS)) {
     if (p.noUser) continue;
     // --role takes several values, so it goes last.
-    cli([
-      "create",
+    createUnlessExists([
       "user",
       "--oauth-id",
       p.sub,
@@ -289,23 +274,17 @@ async function capture() {
         path: request.path,
         ...(request.body !== undefined && { body: request.body }),
       },
-      response: stable(await send(token, request)),
+      response: await send(token, request),
     });
   };
 
-  // Reads before writes, so every read sees only the seeded points.
-  const order = Object.keys(REQUESTS).filter(
-    (r) => r !== "write_permitted_database",
-  );
-  order.push("write_permitted_database");
-  for (const requestName of order) {
+  for (const requestName of [...Object.keys(READS), ...Object.keys(WRITES)]) {
     await record("admin", "admin_token", requestName, adminToken);
     for (const [name, p] of Object.entries(PRINCIPALS)) {
       await record(name, "valid", requestName, await mint(p.sub));
     }
   }
 
-  // Broken tokens for a person whose valid token works.
   const reader = PRINCIPALS.reader.sub;
   const broken = {
     wrong_audience: await mint(reader, {
@@ -343,18 +322,18 @@ async function capture() {
   };
 }
 
-// Keeps a capture from one node comparable with the next: the node can hold
-// other databases, and its process ID changes on every start.
-function stable(response) {
-  const { body } = response;
-  if (Array.isArray(body) && body.every((row) => row?.["iox::database"])) {
-    response.body = body.filter((row) =>
-      Object.hasOwn(DATA, row["iox::database"]),
-    );
-  } else if (body && typeof body === "object" && "process_id" in body) {
-    response.body = { ...body, process_id: "$PROCESS_ID" };
-  }
-  return response;
+function onlyCapturedDatabases(body) {
+  const isDatabaseList =
+    Array.isArray(body) && body.every((row) => row?.["iox::database"]);
+  return isDatabaseList
+    ? body.filter((row) => Object.hasOwn(DATA, row["iox::database"]))
+    : body;
+}
+
+function withoutProcessId(body) {
+  return body && typeof body === "object" && "process_id" in body
+    ? { ...body, process_id: "$PROCESS_ID" }
+    : body;
 }
 
 async function send(token, request) {
@@ -374,21 +353,21 @@ async function send(token, request) {
     try {
       body = JSON.parse(text);
     } catch {
-      // keep the text as Enterprise sent it
+      body = text;
     }
   }
   return {
     status: res.status,
     content_type: contentType,
     www_authenticate: res.headers.get("www-authenticate"),
-    body,
+    body: withoutProcessId(onlyCapturedDatabases(body)),
   };
 }
 
-function cli(args) {
+function createUnlessExists(args) {
   const [command, ...prefix] = opt.cli.split(" ").filter(Boolean);
   try {
-    execFileSync(command, [...prefix, ...args], {
+    execFileSync(command, [...prefix, "create", ...args], {
       env: {
         ...process.env,
         INFLUXDB3_AUTH_TOKEN: adminToken,
@@ -398,21 +377,18 @@ function cli(args) {
     });
   } catch (error) {
     const stderr = scrub(String(error.stderr ?? error.message));
-    // Lets a capture resume after a failed one on the same node.
     if (/already exists/i.test(stderr)) return;
-    fail(`influxdb3 ${args.slice(0, 2).join(" ")} failed: ${stderr}`);
+    fail(`influxdb3 create ${args[0]} failed: ${stderr}`);
   }
 }
 
 function readAdminToken(path) {
   const raw = readFileSync(path, "utf8").trim();
+  if (!raw) fail(`${path} is empty`);
   try {
     const token = JSON.parse(raw).token;
     if (typeof token === "string" && token) return token;
-  } catch {
-    // a file holding only the token
-  }
-  if (!raw) fail(`${path} is empty`);
+  } catch {}
   return raw;
 }
 
