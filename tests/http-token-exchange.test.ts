@@ -910,7 +910,6 @@ const ROLE_FIXTURE: { cases: RecordedCase[] } = JSON.parse(
   ),
 );
 
-/** The database a recorded or live request names, from its query or body. */
 function requestedDatabase(path: string, body?: string): string | undefined {
   const query = new URL(path, "http://influxdb").searchParams.get("db");
   if (query) return query;
@@ -921,11 +920,6 @@ function requestedDatabase(path: string, body?: string): string | undefined {
   }
 }
 
-/**
- * Answers as InfluxDB 3 Enterprise 3.12.3 answered each OAuth user in
- * tests/fixtures/oauth-roles-3.12.3.json, picked by the exchanged token's
- * sub, the route, and the database.
- */
 async function startRecordedEnterprise(): Promise<RecordingInfluxDB> {
   const authorizationHeaders: string[] = [];
   const valid = ROLE_FIXTURE.cases.filter((c) => c.token === "valid");
@@ -995,7 +989,6 @@ describe("per-user InfluxDB access: answers recorded from Enterprise 3.12.3", ()
     const result = await client.callTool({ name, arguments: args });
     const content = result.content as { type: string; text: string }[];
     const text = content.filter((item) => item.type === "text").at(-1)!.text;
-    // A successful write answers in plain text, not a JSON envelope.
     return result.isError ? JSON.parse(text) : { ok: true, text };
   }
   const readA = { db: "mcp_roles_a", q: "SELECT host, cpu, time FROM metrics" };
@@ -1026,7 +1019,11 @@ describe("per-user InfluxDB access: answers recorded from Enterprise 3.12.3", ()
     const body = await callAs("e2e|no-roles", "list_databases", {});
 
     expect(body.ok).toBe(true);
-    expect(body.text).not.toContain("mcp_roles_a");
+    expect(JSON.parse(body.text)).toMatchObject({
+      databases: [],
+      database_count: 0,
+      access_outcome: "empty",
+    });
   });
 
   it("tells a person InfluxDB doesn't know that signing in again won't help", async () => {

@@ -228,9 +228,13 @@ const STATUS_LABEL: Partial<Record<number, string>> = {
   504: "Gateway timeout",
 };
 
-const ACCESS_FAILURE_BY_STATUS: Partial<
-  Record<number, { code: string; recovery: Recovery }>
-> = {
+interface AccessFailure {
+  code: string;
+  recovery: Recovery;
+  fix?: string;
+}
+
+const ACCESS_FAILURE_BY_STATUS: Partial<Record<number, AccessFailure>> = {
   401: { code: "credential_invalid", recovery: "renew_credential" },
   403: { code: "not_found_or_denied", recovery: "none" },
   404: { code: "not_found", recovery: "none" },
@@ -238,11 +242,6 @@ const ACCESS_FAILURE_BY_STATUS: Partial<
 
 const PER_USER_TOKEN = Symbol("per-user InfluxDB token");
 
-/**
- * Marks an InfluxDB request error whose request carried a token exchanged
- * for the signed-in person, so a refusal is explained as being about that
- * person's InfluxDB user, not a shared token.
- */
 export function markPerUserTokenError<T>(error: T): T {
   if (error && typeof error === "object") {
     (error as Record<symbol, boolean>)[PER_USER_TOKEN] = true;
@@ -258,14 +257,6 @@ function carriedPerUserToken(error: unknown): boolean {
   );
 }
 
-interface AccessFailure {
-  code: string;
-  recovery: Recovery;
-  fix?: string;
-}
-
-// The identity provider issued this token for InfluxDB moments ago, so a
-// 401 means InfluxDB doesn't accept the person, and a new token won't help.
 const PER_USER_UNAUTHORIZED: AccessFailure = {
   code: "influxdb_identity_rejected",
   recovery: "none",
@@ -287,6 +278,8 @@ function accessFailure(
 
 const PER_USER_FORBIDDEN_READ =
   "InfluxDB checked this against your own InfluxDB user's roles: they don't allow it, or the database doesn't exist. Ask an operator which databases your InfluxDB user can read.";
+const SHARED_FORBIDDEN_WRITE =
+  "The token can't write to this database, or the database isn't visible to it. Don't retry with the same token.";
 const PER_USER_FORBIDDEN_WRITE =
   "InfluxDB checked this against your own InfluxDB user's roles: they don't allow writing to this database, or it doesn't exist. Ask an operator for write access. Don't retry.";
 
@@ -384,6 +377,7 @@ export function operationErrorDetails(error: unknown, fallback: string) {
       : "unknown",
     recovery: resolved.recovery,
     retryable: resolved.recovery === "retry",
+    ...(resolved.fix && { fix: resolved.fix }),
     ...(resolved.timeout_origin && { timeout_origin: resolved.timeout_origin }),
     ...(resolved.status !== undefined && { status: resolved.status }),
     ...(resolved.retry_after_ms !== undefined && {
@@ -524,10 +518,7 @@ export function resolveWriteError(
     return fail(
       access.code,
       access.recovery,
-      access.fix ??
-        (status === 403
-          ? "The token can't write to this database, or the database isn't visible to it. Don't retry with the same token."
-          : undefined),
+      access.fix ?? (status === 403 ? SHARED_FORBIDDEN_WRITE : undefined),
     );
   }
   const outcomeUnknown = (whatHappened: string) =>
