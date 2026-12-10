@@ -12,7 +12,7 @@ export interface ToolTelemetryEvent {
   db?: string;
   row_count?: number;
   completeness?: "complete" | "capped" | "interrupted";
-  cap_source?: "server_bound" | "query_limit";
+  cap_source?: "server_bound" | "query_limit" | "size_bound";
   success: boolean;
   error_code?: string;
   caller_sub?: string;

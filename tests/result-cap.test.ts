@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createQueryTools } from "../src/tools/categories/query.tools.js";
 import {
-  DEFAULT_MAX_RESULT_CHARS,
-  DEFAULT_MAX_ROWS,
   capQueryResult,
   loadResultCapLimits,
+  resultCapEnabled,
 } from "../src/tools/result-cap.js";
 
 const NO_CAP = { maxRows: 0, maxChars: 0 };
@@ -34,33 +33,49 @@ const rowCountOfV1 = (text: string) =>
 
 describe("loadResultCapLimits", () => {
   it.each([
-    ["defaults", {}, DEFAULT_MAX_ROWS, DEFAULT_MAX_RESULT_CHARS],
+    ["nothing set: both limits off", {}, 0, 0],
     [
       "values from env",
-      { INFLUX_MCP_MAX_ROWS: "20", INFLUX_MCP_MAX_RESULT_CHARS: "1000" },
+      {
+        INFLUX_MCP_EXECUTE_QUERY_MAX_ROWS: "20",
+        INFLUX_MCP_EXECUTE_QUERY_MAX_CHARS: "1000",
+      },
       20,
       1000,
     ],
+    ["one limit alone", { INFLUX_MCP_EXECUTE_QUERY_MAX_ROWS: "20" }, 20, 0],
     [
-      "0 disables a limit",
-      { INFLUX_MCP_MAX_ROWS: "0", INFLUX_MCP_MAX_RESULT_CHARS: "0" },
+      "0 is off",
+      {
+        INFLUX_MCP_EXECUTE_QUERY_MAX_ROWS: "0",
+        INFLUX_MCP_EXECUTE_QUERY_MAX_CHARS: "0",
+      },
       0,
       0,
     ],
     [
-      "invalid values fall back to the defaults",
-      { INFLUX_MCP_MAX_ROWS: "abc", INFLUX_MCP_MAX_RESULT_CHARS: "-5" },
-      DEFAULT_MAX_ROWS,
-      DEFAULT_MAX_RESULT_CHARS,
+      "invalid and blank values leave the limit off",
+      {
+        INFLUX_MCP_EXECUTE_QUERY_MAX_ROWS: "abc",
+        INFLUX_MCP_EXECUTE_QUERY_MAX_CHARS: "-5",
+      },
+      0,
+      0,
     ],
     [
-      "blank values fall back to the defaults",
-      { INFLUX_MCP_MAX_ROWS: " ", INFLUX_MCP_MAX_RESULT_CHARS: "" },
-      DEFAULT_MAX_ROWS,
-      DEFAULT_MAX_RESULT_CHARS,
+      "the names of the earlier draft do nothing",
+      { INFLUX_MCP_MAX_ROWS: "5", INFLUX_MCP_MAX_RESULT_CHARS: "5" },
+      0,
+      0,
     ],
   ])("%s", (_name, env, maxRows, maxChars) => {
     expect(loadResultCapLimits(env)).toEqual({ maxRows, maxChars });
+  });
+
+  it("is enabled when either limit is on", () => {
+    expect(resultCapEnabled({ maxRows: 0, maxChars: 0 })).toBe(false);
+    expect(resultCapEnabled({ maxRows: 1, maxChars: 0 })).toBe(true);
+    expect(resultCapEnabled({ maxRows: 0, maxChars: 1 })).toBe(true);
   });
 });
 
@@ -137,7 +152,7 @@ describe("capQueryResult", () => {
     expect(JSON.parse(capped.text)).toHaveLength(capped.rowsReturned);
     // The largest fitting count: one more row would overflow.
     expect(
-      JSON.stringify(wide.slice(0, capped.rowsReturned + 1)).length,
+      JSON.stringify(wide.slice(0, capped.rowsReturned + 1), null, 2).length,
     ).toBeGreaterThan(2000);
   });
 
@@ -208,42 +223,59 @@ describe("execute_query tool", () => {
     return { response, text: response.content[0].text, executeQuery };
   };
 
-  it("returns small results in full", async () => {
-    const { response, text } = await runWith(flatRows(2));
-    expect(response.isError).toBeUndefined();
-    expect(text).toContain("Query executed successfully:");
-    expect(text).not.toContain("RESULT TRUNCATED");
-    expect(JSON.parse(text.split("\n").slice(1).join("\n"))).toHaveLength(2);
+  const rowsOf = (text: string) => JSON.parse(text.slice(text.indexOf("[")));
+
+  describe("without configuration", () => {
+    it("returns the uncut result exactly as before the cap existed", async () => {
+      const rows = flatRows(2000);
+      const { response, text } = await runWith(rows);
+      expect(response.isError).toBeUndefined();
+      expect(text).toBe(
+        `Query executed successfully:\n${JSON.stringify(rows, null, 2)}`,
+      );
+    });
+
+    it("returns a non-json format uncut and unchanged", async () => {
+      const csv = ["a,b", ...Array.from({ length: 2000 }, () => "1,x")].join(
+        "\n",
+      );
+      const { text } = await runWith(csv, "csv");
+      expect(text).toBe(`Query executed successfully (csv format):\n${csv}`);
+    });
   });
 
-  it("puts the truncation notice before the data, using the default row cap", async () => {
-    const { text } = await runWith(flatRows(DEFAULT_MAX_ROWS + 250));
-    expect(text.startsWith("RESULT TRUNCATED")).toBe(true);
-    const json = text.slice(text.indexOf("[{"));
-    expect(JSON.parse(json)).toHaveLength(DEFAULT_MAX_ROWS);
-  });
+  describe("with a cap configured", () => {
+    it("returns a result inside the limits unchanged", async () => {
+      vi.stubEnv("INFLUX_MCP_EXECUTE_QUERY_MAX_ROWS", "10");
+      const rows = flatRows(2);
+      const { text } = await runWith(rows);
+      expect(text).toBe(
+        `Query executed successfully:\n${JSON.stringify(rows, null, 2)}`,
+      );
+    });
 
-  it("honours INFLUX_MCP_MAX_ROWS and INFLUX_MCP_MAX_RESULT_CHARS", async () => {
-    vi.stubEnv("INFLUX_MCP_MAX_ROWS", "7");
-    const rows = await runWith(flatRows(100));
-    expect(JSON.parse(rows.text.slice(rows.text.indexOf("[{")))).toHaveLength(
-      7,
-    );
+    it("cuts at the row limit and puts the notice before the data", async () => {
+      vi.stubEnv("INFLUX_MCP_EXECUTE_QUERY_MAX_ROWS", "7");
+      const { text } = await runWith(flatRows(100));
+      expect(text.startsWith("RESULT TRUNCATED")).toBe(true);
+      expect(rowsOf(text)).toHaveLength(7);
+    });
 
-    vi.stubEnv("INFLUX_MCP_MAX_ROWS", "0");
-    vi.stubEnv("INFLUX_MCP_MAX_RESULT_CHARS", "500");
-    const chars = await runWith(flatRows(100));
-    expect(chars.text).toContain("RESULT TRUNCATED");
-    expect(chars.text.length).toBeLessThan(500 + 600);
-  });
+    it("cuts at the character limit alone", async () => {
+      vi.stubEnv("INFLUX_MCP_EXECUTE_QUERY_MAX_CHARS", "500");
+      const { text } = await runWith(flatRows(100));
+      expect(text).toContain("RESULT TRUNCATED");
+      expect(text.length).toBeLessThan(500 + 600);
+    });
 
-  it("caps a non-json format result as text", async () => {
-    vi.stubEnv("INFLUX_MCP_MAX_ROWS", "3");
-    const csv = ["a,b", "1,x", "2,x", "3,x", "4,x", "5,x"].join("\n");
-    const { text } = await runWith(csv, "csv");
-    expect(text).toContain("RESULT TRUNCATED");
-    expect(text).toContain("Query executed successfully (csv format):");
-    expect(text).toContain("3,x");
-    expect(text).not.toContain("4,x");
+    it("caps a non-json format result as text", async () => {
+      vi.stubEnv("INFLUX_MCP_EXECUTE_QUERY_MAX_ROWS", "3");
+      const csv = ["a,b", "1,x", "2,x", "3,x", "4,x", "5,x"].join("\n");
+      const { text } = await runWith(csv, "csv");
+      expect(text).toContain("RESULT TRUNCATED");
+      expect(text).toContain("Query executed successfully (csv format):");
+      expect(text).toContain("3,x");
+      expect(text).not.toContain("4,x");
+    });
   });
 });

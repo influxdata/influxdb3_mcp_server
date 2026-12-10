@@ -1,16 +1,18 @@
 /**
- * Size cap for the result of `execute_query`.
+ * Optional size cap for the result of `execute_query`.
  *
- * `execute_query` is the unbounded legacy query tool. One unlucky query can
- * return megabytes, which an LLM client then has to carry in its context for
- * the rest of the session. This module trims a result to a row budget and a
- * character budget and says so in a notice that tells the caller how to ask
- * a smaller question.
+ * `execute_query` is the deprecated, unbounded query tool, and since 2.0.0 it
+ * keeps its behavior for existing clients. So the cap is off unless a
+ * deployment turns it on. One unlucky query can return megabytes, which an LLM
+ * client then has to carry in its context for the rest of the session. With
+ * the cap on, this module trims a result to a row budget and a character
+ * budget and says so in a notice that tells the caller how to ask a smaller
+ * question. `query_sql` and `query_influxql` have their own bounds and report
+ * them as `metadata.completeness`; see `services/result-size.ts`.
  *
- * Limits come from the environment so a deployment can tune them without a
- * rebuild:
- *   INFLUX_MCP_MAX_ROWS          rows per result, default 500, 0 disables
- *   INFLUX_MCP_MAX_RESULT_CHARS  characters of serialized result, default 50000, 0 disables
+ * Limits come from the environment, and each is off when unset or `0`:
+ *   INFLUX_MCP_EXECUTE_QUERY_MAX_ROWS   rows per result
+ *   INFLUX_MCP_EXECUTE_QUERY_MAX_CHARS  characters of the serialized result
  */
 
 export interface ResultCapLimits {
@@ -28,25 +30,24 @@ export interface CappedResult {
   rowsTotal: number;
 }
 
-export const DEFAULT_MAX_ROWS = 500;
-export const DEFAULT_MAX_RESULT_CHARS = 50_000;
-
-function limitFromEnv(raw: string | undefined, fallback: number): number {
+/** A value that is not a non-negative integer counts as unset, so the limit stays off. */
+function limitFromEnv(raw: string | undefined): number {
   const parsed = raw === undefined || raw.trim() === "" ? NaN : Number(raw);
-  return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
 }
 
 export function loadResultCapLimits(
   env: Record<string, string | undefined> = process.env,
 ): ResultCapLimits {
   return {
-    maxRows: limitFromEnv(env.INFLUX_MCP_MAX_ROWS, DEFAULT_MAX_ROWS),
-    maxChars: limitFromEnv(
-      env.INFLUX_MCP_MAX_RESULT_CHARS,
-      DEFAULT_MAX_RESULT_CHARS,
-    ),
+    maxRows: limitFromEnv(env.INFLUX_MCP_EXECUTE_QUERY_MAX_ROWS),
+    maxChars: limitFromEnv(env.INFLUX_MCP_EXECUTE_QUERY_MAX_CHARS),
   };
 }
+
+/** True when a deployment turned on at least one limit. */
+export const resultCapEnabled = (limits: ResultCapLimits): boolean =>
+  limits.maxRows > 0 || limits.maxChars > 0;
 
 interface V1Series {
   values?: unknown[][];
@@ -108,21 +109,23 @@ interface RowView {
   serialize: (value: unknown) => string;
 }
 
-const compactJson = (value: unknown): string => JSON.stringify(value) ?? "null";
+// Indented like the uncapped output, so a result inside the limits is unchanged.
+const prettyJson = (value: unknown): string =>
+  JSON.stringify(value, null, 2) ?? "null";
 
 function rowViewOf(result: unknown, format: string): RowView {
   if (Array.isArray(result)) {
     return {
       total: result.length,
       limit: (rows) => result.slice(0, rows),
-      serialize: compactJson,
+      serialize: prettyJson,
     };
   }
   if (isV1Body(result)) {
     return {
       total: countV1Rows(result),
       limit: (rows) => limitV1Rows(result, rows),
-      serialize: compactJson,
+      serialize: prettyJson,
     };
   }
   if (typeof result === "string") {
@@ -136,7 +139,7 @@ function rowViewOf(result: unknown, format: string): RowView {
       serialize: (value) => (value as string[]).join("\n"),
     };
   }
-  return { total: 0, limit: (): unknown => result, serialize: compactJson };
+  return { total: 0, limit: (): unknown => result, serialize: prettyJson };
 }
 
 /** Largest row count in [0, upper] whose serialization fits `maxChars`. */

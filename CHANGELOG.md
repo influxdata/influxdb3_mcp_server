@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `query_sql` and `query_influxql` limit the size of the rows they return, in
+  addition to `maxRows`. `INFLUX_MCP_QUERY_MAX_CHARS` sets the limit in
+  characters of the serialized rows (default `50000`, `0` turns it off). The
+  server drops whole rows from the end, never part of a row. The result then
+  reports `metadata.completeness: "capped"` with the new
+  `metadata.cap_source: "size_bound"`, `metadata.cap` set to the character
+  limit, and a `result_size_limit` warning. When the first row alone is over
+  the limit, `rows` is empty and `access_outcome` is `data`. Clients that
+  switch on `cap_source` must accept the new value.
+- Optional result size cap for the deprecated `execute_query`. It is off by
+  default, and `execute_query` returns exactly what it did before.
+  `INFLUX_MCP_EXECUTE_QUERY_MAX_ROWS` and `INFLUX_MCP_EXECUTE_QUERY_MAX_CHARS`
+  turn it on. A cut result starts with a `RESULT TRUNCATED` notice.
+
 - Per-user InfluxDB access in the HTTP transport's `oauth` mode, for InfluxDB
   3 Enterprise with OAuth user authentication. When
   `MCP_OAUTH_INFLUXDB_AUDIENCE` is set, the server exchanges each caller's
