@@ -21,6 +21,7 @@ import {
   loadTokenExchangeSettings,
 } from "./http-token-exchange.js";
 import { createServerWithConfig } from "./server/index.js";
+import { withPerUserToken } from "./services/error-resolution.service.js";
 import { runWithToolCaller } from "./services/telemetry.service.js";
 import type { ToolCaller } from "./services/telemetry.service.js";
 
@@ -130,14 +131,12 @@ function loadHttpConfig(
 function configForRequest(
   config: McpServerConfig,
   forwardedCallerToken?: string,
-  perUserToken = false,
 ): McpServerConfig {
   return {
     ...config,
     influx: {
       ...config.influx,
       token: forwardedCallerToken ?? config.influx.token,
-      per_user_token: perUserToken,
     },
   };
 }
@@ -272,10 +271,13 @@ function checkHttpStartup(
 }
 
 interface HttpAuthentication {
-  authenticate(
-    authorizationHeader: string | undefined,
-  ): Promise<
-    | { caller: AuthInfo; config: McpServerConfig; identity?: ToolCaller }
+  authenticate(authorizationHeader: string | undefined): Promise<
+    | {
+        caller: AuthInfo;
+        config: McpServerConfig;
+        identity?: ToolCaller;
+        perUserToken?: boolean;
+      }
     | { refusal: Response }
   >;
   metadataForPath?(path: string): Record<string, unknown> | undefined;
@@ -333,7 +335,8 @@ async function configureHttpAuthentication(
         if ("refusal" in exchanged) return exchanged;
         return {
           ...result,
-          config: configForRequest(config, exchanged.token, true),
+          config: configForRequest(config, exchanged.token),
+          perUserToken: true,
         };
       },
       metadataForPath: oauth.metadataForPath,
@@ -446,7 +449,11 @@ export async function startHttpServer(): Promise<NodeHttpServer> {
 
     req.auth = checked.caller;
     const serveAuthorizedRequest = () =>
-      requestConfig.run(checked.config, () => serveMcp(req, res));
+      requestConfig.run(checked.config, () =>
+        checked.perUserToken
+          ? withPerUserToken(() => serveMcp(req, res))
+          : serveMcp(req, res),
+      );
     await (checked.identity
       ? runWithToolCaller(checked.identity, serveAuthorizedRequest)
       : serveAuthorizedRequest());

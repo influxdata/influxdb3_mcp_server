@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  markPerUserTokenError,
   operationErrorDetails,
   resolveOperationError,
+  withPerUserToken,
 } from "../src/services/error-resolution.service.js";
 
 const refused = (status: number) => ({
@@ -24,16 +24,15 @@ describe("access failures by token origin", () => {
   });
 
   it("names the person's InfluxDB user when their own token is refused", () => {
-    const error = resolveOperationError(markPerUserTokenError(refused(401)));
+    const error = withPerUserToken(() => resolveOperationError(refused(401)));
 
     expect(error.code).toBe("influxdb_identity_rejected");
     expect(error.recovery).toBe("none");
   });
 
   it("carries the per-user fix into a table's error in investigate_database", () => {
-    const details = operationErrorDetails(
-      markPerUserTokenError(refused(403)),
-      "metadata_unavailable",
+    const details = withPerUserToken(() =>
+      operationErrorDetails(refused(403), "metadata_unavailable"),
     );
 
     expect(details.code).toBe("not_found_or_denied");
