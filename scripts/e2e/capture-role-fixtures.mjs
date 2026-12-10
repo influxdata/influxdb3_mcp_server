@@ -10,17 +10,7 @@
 // issuer's keys when it starts. Role authoring must be on
 // (INFLUXDB3_RBAC_AUTHORING_DISABLED=false).
 //
-// Options:
-//   --influx-url        the node, as this script reaches it (default http://127.0.0.1:8181)
-//   --admin-token-file  the node's --admin-token-file. Read, never printed
-//   --issuer-url        the issuer, as the node reaches it (default http://127.0.0.1:9100)
-//   --port              issuer listen port (default 9100)
-//   --listen-host       issuer listen address (default 127.0.0.1)
-//   --audience          the node's --oauth-audience (default https://influxdb.e2e.test)
-//   --cli               command that runs the influxdb3 CLI (default influxdb3)
-//   --cli-host          the node, as the CLI reaches it (default --influx-url)
-//   --out               fixture file (default tests/fixtures/oauth-roles-<version>.json)
-//   --wait-seconds      how long to wait for the node (default 180)
+// Run with --help for the options.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -29,20 +19,57 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 
+const OPTIONS = {
+  "influx-url": {
+    default: "http://127.0.0.1:8181",
+    help: "the node, as this script reaches it",
+  },
+  "admin-token-file": {
+    help: "the node's --admin-token-file. Read, never printed. Required",
+  },
+  "issuer-url": {
+    default: "http://127.0.0.1:9100",
+    help: "the issuer, as the node reaches it",
+  },
+  port: { default: "9100", help: "issuer listen port" },
+  "listen-host": { default: "127.0.0.1", help: "issuer listen address" },
+  audience: {
+    default: "https://influxdb.e2e.test",
+    help: "the node's --oauth-audience",
+  },
+  cli: { default: "influxdb3", help: "command that runs the influxdb3 CLI" },
+  "cli-host": {
+    help: "the node, as the CLI reaches it (default --influx-url)",
+  },
+  out: {
+    help: "fixture file (default tests/fixtures/oauth-roles-<version>.json)",
+  },
+  "wait-seconds": { default: "180", help: "how long to wait for the node" },
+};
+
 const { values: opt } = parseArgs({
   options: {
-    "influx-url": { type: "string", default: "http://127.0.0.1:8181" },
-    "admin-token-file": { type: "string" },
-    "issuer-url": { type: "string", default: "http://127.0.0.1:9100" },
-    port: { type: "string", default: "9100" },
-    "listen-host": { type: "string", default: "127.0.0.1" },
-    audience: { type: "string", default: "https://influxdb.e2e.test" },
-    cli: { type: "string", default: "influxdb3" },
-    "cli-host": { type: "string" },
-    out: { type: "string" },
-    "wait-seconds": { type: "string", default: "180" },
+    ...Object.fromEntries(
+      Object.entries(OPTIONS).map(([name, { default: value }]) => [
+        name,
+        { type: "string", ...(value !== undefined && { default: value }) },
+      ]),
+    ),
+    help: { type: "boolean" },
   },
 });
+
+if (opt.help) {
+  const width = Math.max(...Object.keys(OPTIONS).map((name) => name.length));
+  console.error(
+    "Usage: node scripts/e2e/capture-role-fixtures.mjs [options]\n",
+  );
+  for (const [name, { default: value, help }] of Object.entries(OPTIONS)) {
+    const suffix = value === undefined ? "" : ` (default ${value})`;
+    console.error(`  --${name.padEnd(width)}  ${help}${suffix}`);
+  }
+  process.exit(0);
+}
 
 const fail = (message) => {
   console.error(`capture-role-fixtures: ${message}`);
