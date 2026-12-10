@@ -36,7 +36,7 @@
       "enum": ["complete", "capped", "interrupted"]
     },
     "cap_source": {
-      "enum": ["server_bound", "query_limit"]
+      "enum": ["server_bound", "query_limit", "size_bound"]
     }
   },
   "allOf": [

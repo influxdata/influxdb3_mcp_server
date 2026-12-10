@@ -96,9 +96,12 @@ query_sql and query_influxql return rows, warnings, and metadata. Carry these
 into your answer:
 - metadata.completeness: "complete", "capped", or "interrupted". Say when a
   result is capped or interrupted; never present it as the whole data set.
-- metadata.cap and metadata.cap_source when capped: the row bound, and
-  whether it came from the server's bound (raise maxRows or narrow the query)
-  or the query's own LIMIT (raise the LIMIT).
+- metadata.cap and metadata.cap_source when capped: the bound, and where it
+  came from. server_bound: the row bound (raise maxRows or narrow the query).
+  query_limit: the query's own LIMIT (raise the LIMIT). size_bound: the size
+  limit on the returned rows, with cap in characters (raising maxRows does not
+  help; select fewer columns, aggregate, or narrow the time range, then query
+  again). Rows after the cut were dropped, not hidden.
 - metadata.row_count: the rows the answer is based on.
 - warnings: for example limit_added, limit_reached (more rows may exist),
   missing_time_predicate, format_mismatch.
