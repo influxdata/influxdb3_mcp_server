@@ -16,6 +16,7 @@ import {
   type DecodedPayload,
   type QueryFormat,
 } from "./query-payload.js";
+import { fitRecordsToSize, loadQueryMaxChars } from "./result-size.js";
 import {
   assertQuerySupported,
   ROW_COUNTABLE_READ_ONLY_FORMATS,
@@ -105,7 +106,7 @@ type QueryCompletion =
       completeness: "capped";
       truncated: true;
       cap: number;
-      cap_source: "server_bound" | "query_limit";
+      cap_source: "server_bound" | "query_limit" | "size_bound";
     }
   | {
       completeness: "interrupted";
@@ -265,30 +266,50 @@ export class QueryService {
         },
       );
       const serverCapped = payload.records.length > maxRows;
-      const kept = serverCapped
+      const rowBounded = serverCapped
         ? payload.records.slice(0, maxRows)
         : payload.records;
+      const maxChars = loadQueryMaxChars();
+      const size = fitRecordsToSize(rowBounded, payload.renderRows, maxChars);
+      const kept = size.limited ? rowBounded.slice(0, size.keep) : rowBounded;
       const callerLimit = safety.queryLimit;
       const callerLimitFilledMoreRowsMayExist =
         !serverCapped &&
+        !size.limited &&
         callerLimit !== undefined &&
         kept.length >= callerLimit;
-      const completion: SuccessfulQueryCompletion = serverCapped
+      const completion: SuccessfulQueryCompletion = size.limited
         ? {
             completeness: "capped",
             truncated: true,
-            cap: maxRows,
-            cap_source: "server_bound",
+            cap: maxChars,
+            cap_source: "size_bound",
           }
-        : callerLimitFilledMoreRowsMayExist
+        : serverCapped
           ? {
               completeness: "capped",
               truncated: true,
-              cap: callerLimit,
-              cap_source: "query_limit",
+              cap: maxRows,
+              cap_source: "server_bound",
             }
-          : { completeness: "complete", truncated: false };
+          : callerLimitFilledMoreRowsMayExist
+            ? {
+                completeness: "capped",
+                truncated: true,
+                cap: callerLimit,
+                cap_source: "query_limit",
+              }
+            : { completeness: "complete", truncated: false };
       const warnings = [...safety.warnings];
+      if (size.limited) {
+        warnings.push({
+          code: "result_size_limit",
+          message:
+            kept.length === 0
+              ? `The first row is larger than the ${maxChars} character size limit, so no rows were returned. Select fewer or shorter columns, or aggregate.`
+              : `Returned ${kept.length} of ${rowBounded.length} fetched rows; the rest would exceed the ${maxChars} character size limit, so more rows may exist. Raising maxRows does not help: select fewer columns, aggregate, or narrow the time range.`,
+        });
+      }
       if (callerLimitFilledMoreRowsMayExist) {
         warnings.push({
           code: "limit_reached",
@@ -309,7 +330,8 @@ export class QueryService {
 
       return {
         ok: true,
-        access_outcome: kept.length ? "data" : "empty",
+        // Rows dropped for size still mean the query matched data.
+        access_outcome: rowBounded.length ? "data" : "empty",
         db: database,
         q: safety.normalizedQuery,
         format: payload.format,
@@ -352,7 +374,12 @@ export class QueryService {
     } catch (error: any) {
       const duration = Date.now() - started;
       if (error instanceof InterruptedQueryError) {
-        error.rows = error.rows.slice(0, maxRows);
+        // Partial rows count against the same bounds; the result already says it is partial.
+        const bounded = error.rows.slice(0, maxRows);
+        error.rows = bounded.slice(
+          0,
+          fitRecordsToSize(bounded, (rows) => rows, loadQueryMaxChars()).keep,
+        );
         error.metadata = {
           request_id: requestId,
           query_id: queryId,
