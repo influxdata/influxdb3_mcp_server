@@ -1,17 +1,11 @@
 import axios, { AxiosInstance } from "axios";
 import { InfluxProductType } from "../helpers/enums/influx-product-types.enum.js";
 import { Agent } from "https";
-import { markPerUserTokenError } from "./error-resolution.service.js";
 
 export class HttpClientService {
   private axiosInstance: AxiosInstance;
 
-  constructor(
-    baseURL?: string,
-    token?: string,
-    influxType?: string,
-    perUserToken = false,
-  ) {
+  constructor(baseURL?: string, token?: string, influxType?: string) {
     const axiosConfig: any = {
       baseURL: baseURL?.replace(/\/$/, ""),
       timeout: 30000,
@@ -31,9 +25,7 @@ export class HttpClientService {
         return response;
       },
       (error: any) => {
-        return Promise.reject(
-          perUserToken ? markPerUserTokenError(error) : error,
-        );
+        return Promise.reject(error);
       },
     );
   }
@@ -132,9 +124,8 @@ export class HttpClientService {
     baseUrl: string,
     token: string,
     influxType?: string,
-    perUserToken = false,
   ): HttpClientService {
-    return new HttpClientService(baseUrl, token, influxType, perUserToken);
+    return new HttpClientService(baseUrl, token, influxType);
   }
 }
 

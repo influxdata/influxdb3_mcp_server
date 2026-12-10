@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { RequestTimedOutError } from "@influxdata/influxdb3-client";
 import { hasExplicitTimestamp, lineProtocolRecords } from "./line-protocol.js";
 
@@ -240,21 +241,10 @@ const ACCESS_FAILURE_BY_STATUS: Partial<Record<number, AccessFailure>> = {
   404: { code: "not_found", recovery: "none" },
 };
 
-const PER_USER_TOKEN = Symbol("per-user InfluxDB token");
+const perUserTokenScope = new AsyncLocalStorage<true>();
 
-export function markPerUserTokenError<T>(error: T): T {
-  if (error && typeof error === "object") {
-    (error as Record<symbol, boolean>)[PER_USER_TOKEN] = true;
-  }
-  return error;
-}
-
-function carriedPerUserToken(error: unknown): boolean {
-  return Boolean(
-    error &&
-    typeof error === "object" &&
-    (error as Record<symbol, boolean>)[PER_USER_TOKEN],
-  );
+export function withPerUserToken<T>(run: () => T): T {
+  return perUserTokenScope.run(true, run);
 }
 
 const PER_USER_UNAUTHORIZED: AccessFailure = {
@@ -265,12 +255,11 @@ const PER_USER_UNAUTHORIZED: AccessFailure = {
 
 function accessFailure(
   status: number | undefined,
-  error: unknown,
   forbiddenFix: string,
 ): AccessFailure | undefined {
   const access =
     status === undefined ? undefined : ACCESS_FAILURE_BY_STATUS[status];
-  if (!access || !carriedPerUserToken(error)) return access;
+  if (!access || !perUserTokenScope.getStore()) return access;
   if (status === 401) return PER_USER_UNAUTHORIZED;
   if (status === 403) return { ...access, fix: forbiddenFix };
   return access;
@@ -337,7 +326,7 @@ export function resolveOperationError(
     body,
     error instanceof Error ? error.message : "Operation failed",
   );
-  const access = accessFailure(status, error, PER_USER_FORBIDDEN_READ);
+  const access = accessFailure(status, PER_USER_FORBIDDEN_READ);
   const clientTimeout = clientStoppedWaiting(error);
   const code = access?.code ?? (clientTimeout ? "client_timeout" : fallback);
   const signature = SELF_IDENTIFYING_SERVER_ERRORS.find(
@@ -513,7 +502,7 @@ export function resolveWriteError(
           ? "Nothing from this request was written; resend the whole batch."
           : "Check which lines were stored before resending.";
 
-  const access = accessFailure(status, error, PER_USER_FORBIDDEN_WRITE);
+  const access = accessFailure(status, PER_USER_FORBIDDEN_WRITE);
   if (access) {
     return fail(
       access.code,
