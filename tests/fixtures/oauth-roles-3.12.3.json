@@ -1,0 +1,952 @@
+{
+  "captured_at": "2026-12-07",
+  "influxdb": {
+    "version": "3.12.3",
+    "build": "Enterprise"
+  },
+  "node": {
+    "oauth_issuer": "$ISSUER",
+    "oauth_audience": "https://influxdb.e2e.test"
+  },
+  "setup": {
+    "data": {
+      "mcp_roles_a": [
+        "metrics,host=a cpu=11.5 1796400000",
+        "metrics,host=b cpu=22 1796400060",
+        "metrics,host=a cpu=13 1796400120"
+      ],
+      "mcp_roles_b": ["metrics,host=c cpu=31 1796400000"]
+    },
+    "roles": {
+      "mcp_roles_a_reader": "db:mcp_roles_a:read",
+      "mcp_roles_a_writer": "db:mcp_roles_a:read,write"
+    },
+    "users": {
+      "reader": {
+        "oauth_id": "e2e|reader",
+        "role": "mcp_roles_a_reader"
+      },
+      "writer": {
+        "oauth_id": "e2e|writer",
+        "role": "mcp_roles_a_writer"
+      },
+      "no_roles": {
+        "oauth_id": "e2e|no-roles",
+        "role": null
+      },
+      "unknown": null
+    }
+  },
+  "issuer_requests_by_node": [
+    "GET /.well-known/openid-configuration",
+    "GET /jwks.json"
+  ],
+  "cases": [
+    {
+      "id": "admin/admin_token/list_databases",
+      "principal": "admin",
+      "sub": null,
+      "token": "admin_token",
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/configure/database?format=json"
+      },
+      "response": {
+        "status": 200,
+        "content_type": "application/json",
+        "www_authenticate": null,
+        "body": [
+          {
+            "iox::database": "mcp_roles_a"
+          },
+          {
+            "iox::database": "mcp_roles_b"
+          }
+        ]
+      }
+    },
+    {
+      "id": "reader/valid/list_databases",
+      "principal": "reader",
+      "sub": "e2e|reader",
+      "token": "valid",
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/configure/database?format=json"
+      },
+      "response": {
+        "status": 200,
+        "content_type": "application/json",
+        "www_authenticate": null,
+        "body": [
+          {
+            "iox::database": "mcp_roles_a"
+          }
+        ]
+      }
+    },
+    {
+      "id": "writer/valid/list_databases",
+      "principal": "writer",
+      "sub": "e2e|writer",
+      "token": "valid",
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/configure/database?format=json"
+      },
+      "response": {
+        "status": 200,
+        "content_type": "application/json",
+        "www_authenticate": null,
+        "body": [
+          {
+            "iox::database": "mcp_roles_a"
+          }
+        ]
+      }
+    },
+    {
+      "id": "no_roles/valid/list_databases",
+      "principal": "no_roles",
+      "sub": "e2e|no-roles",
+      "token": "valid",
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/configure/database?format=json"
+      },
+      "response": {
+        "status": 200,
+        "content_type": "application/json",
+        "www_authenticate": null,
+        "body": []
+      }
+    },
+    {
+      "id": "unknown/valid/list_databases",
+      "principal": "unknown",
+      "sub": "e2e|unknown",
+      "token": "valid",
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/configure/database?format=json"
+      },
+      "response": {
+        "status": 401,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": "{\"error\": \"the request was not authenticated\"}"
+      }
+    },
+    {
+      "id": "admin/admin_token/query_sql_permitted",
+      "principal": "admin",
+      "sub": null,
+      "token": "admin_token",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_sql",
+        "body": "{\"db\":\"mcp_roles_a\",\"q\":\"SELECT host, cpu, time FROM metrics ORDER BY time\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 200,
+        "content_type": "application/json",
+        "www_authenticate": null,
+        "body": [
+          {
+            "host": "a",
+            "cpu": 11.5,
+            "time": "2026-12-04T16:00:00"
+          },
+          {
+            "host": "b",
+            "cpu": 22,
+            "time": "2026-12-04T16:01:00"
+          },
+          {
+            "host": "a",
+            "cpu": 13,
+            "time": "2026-12-04T16:02:00"
+          }
+        ]
+      }
+    },
+    {
+      "id": "reader/valid/query_sql_permitted",
+      "principal": "reader",
+      "sub": "e2e|reader",
+      "token": "valid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_sql",
+        "body": "{\"db\":\"mcp_roles_a\",\"q\":\"SELECT host, cpu, time FROM metrics ORDER BY time\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 200,
+        "content_type": "application/json",
+        "www_authenticate": null,
+        "body": [
+          {
+            "host": "a",
+            "cpu": 11.5,
+            "time": "2026-12-04T16:00:00"
+          },
+          {
+            "host": "b",
+            "cpu": 22,
+            "time": "2026-12-04T16:01:00"
+          },
+          {
+            "host": "a",
+            "cpu": 13,
+            "time": "2026-12-04T16:02:00"
+          }
+        ]
+      }
+    },
+    {
+      "id": "writer/valid/query_sql_permitted",
+      "principal": "writer",
+      "sub": "e2e|writer",
+      "token": "valid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_sql",
+        "body": "{\"db\":\"mcp_roles_a\",\"q\":\"SELECT host, cpu, time FROM metrics ORDER BY time\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 200,
+        "content_type": "application/json",
+        "www_authenticate": null,
+        "body": [
+          {
+            "host": "a",
+            "cpu": 11.5,
+            "time": "2026-12-04T16:00:00"
+          },
+          {
+            "host": "b",
+            "cpu": 22,
+            "time": "2026-12-04T16:01:00"
+          },
+          {
+            "host": "a",
+            "cpu": 13,
+            "time": "2026-12-04T16:02:00"
+          }
+        ]
+      }
+    },
+    {
+      "id": "no_roles/valid/query_sql_permitted",
+      "principal": "no_roles",
+      "sub": "e2e|no-roles",
+      "token": "valid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_sql",
+        "body": "{\"db\":\"mcp_roles_a\",\"q\":\"SELECT host, cpu, time FROM metrics ORDER BY time\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 403,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": ""
+      }
+    },
+    {
+      "id": "unknown/valid/query_sql_permitted",
+      "principal": "unknown",
+      "sub": "e2e|unknown",
+      "token": "valid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_sql",
+        "body": "{\"db\":\"mcp_roles_a\",\"q\":\"SELECT host, cpu, time FROM metrics ORDER BY time\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 401,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": "{\"error\": \"the request was not authenticated\"}"
+      }
+    },
+    {
+      "id": "admin/admin_token/query_sql_other_database",
+      "principal": "admin",
+      "sub": null,
+      "token": "admin_token",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_sql",
+        "body": "{\"db\":\"mcp_roles_b\",\"q\":\"SELECT host, cpu, time FROM metrics ORDER BY time\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 200,
+        "content_type": "application/json",
+        "www_authenticate": null,
+        "body": [
+          {
+            "host": "c",
+            "cpu": 31,
+            "time": "2026-12-04T16:00:00"
+          }
+        ]
+      }
+    },
+    {
+      "id": "reader/valid/query_sql_other_database",
+      "principal": "reader",
+      "sub": "e2e|reader",
+      "token": "valid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_sql",
+        "body": "{\"db\":\"mcp_roles_b\",\"q\":\"SELECT host, cpu, time FROM metrics ORDER BY time\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 403,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": ""
+      }
+    },
+    {
+      "id": "writer/valid/query_sql_other_database",
+      "principal": "writer",
+      "sub": "e2e|writer",
+      "token": "valid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_sql",
+        "body": "{\"db\":\"mcp_roles_b\",\"q\":\"SELECT host, cpu, time FROM metrics ORDER BY time\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 403,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": ""
+      }
+    },
+    {
+      "id": "no_roles/valid/query_sql_other_database",
+      "principal": "no_roles",
+      "sub": "e2e|no-roles",
+      "token": "valid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_sql",
+        "body": "{\"db\":\"mcp_roles_b\",\"q\":\"SELECT host, cpu, time FROM metrics ORDER BY time\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 403,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": ""
+      }
+    },
+    {
+      "id": "unknown/valid/query_sql_other_database",
+      "principal": "unknown",
+      "sub": "e2e|unknown",
+      "token": "valid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_sql",
+        "body": "{\"db\":\"mcp_roles_b\",\"q\":\"SELECT host, cpu, time FROM metrics ORDER BY time\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 401,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": "{\"error\": \"the request was not authenticated\"}"
+      }
+    },
+    {
+      "id": "admin/admin_token/query_sql_missing_database",
+      "principal": "admin",
+      "sub": null,
+      "token": "admin_token",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_sql",
+        "body": "{\"db\":\"mcp_roles_missing\",\"q\":\"SELECT host, cpu, time FROM metrics ORDER BY time\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 404,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": "{\"error\":\"query error: database not found: mcp_roles_missing\"}"
+      }
+    },
+    {
+      "id": "reader/valid/query_sql_missing_database",
+      "principal": "reader",
+      "sub": "e2e|reader",
+      "token": "valid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_sql",
+        "body": "{\"db\":\"mcp_roles_missing\",\"q\":\"SELECT host, cpu, time FROM metrics ORDER BY time\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 403,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": ""
+      }
+    },
+    {
+      "id": "writer/valid/query_sql_missing_database",
+      "principal": "writer",
+      "sub": "e2e|writer",
+      "token": "valid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_sql",
+        "body": "{\"db\":\"mcp_roles_missing\",\"q\":\"SELECT host, cpu, time FROM metrics ORDER BY time\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 403,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": ""
+      }
+    },
+    {
+      "id": "no_roles/valid/query_sql_missing_database",
+      "principal": "no_roles",
+      "sub": "e2e|no-roles",
+      "token": "valid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_sql",
+        "body": "{\"db\":\"mcp_roles_missing\",\"q\":\"SELECT host, cpu, time FROM metrics ORDER BY time\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 403,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": ""
+      }
+    },
+    {
+      "id": "unknown/valid/query_sql_missing_database",
+      "principal": "unknown",
+      "sub": "e2e|unknown",
+      "token": "valid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_sql",
+        "body": "{\"db\":\"mcp_roles_missing\",\"q\":\"SELECT host, cpu, time FROM metrics ORDER BY time\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 401,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": "{\"error\": \"the request was not authenticated\"}"
+      }
+    },
+    {
+      "id": "admin/admin_token/query_influxql_permitted",
+      "principal": "admin",
+      "sub": null,
+      "token": "admin_token",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_influxql",
+        "body": "{\"db\":\"mcp_roles_a\",\"q\":\"SELECT cpu FROM metrics\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 200,
+        "content_type": "application/json",
+        "www_authenticate": null,
+        "body": [
+          {
+            "iox::measurement": "metrics",
+            "time": "2026-12-04T16:00:00",
+            "cpu": 11.5
+          },
+          {
+            "iox::measurement": "metrics",
+            "time": "2026-12-04T16:01:00",
+            "cpu": 22
+          },
+          {
+            "iox::measurement": "metrics",
+            "time": "2026-12-04T16:02:00",
+            "cpu": 13
+          }
+        ]
+      }
+    },
+    {
+      "id": "reader/valid/query_influxql_permitted",
+      "principal": "reader",
+      "sub": "e2e|reader",
+      "token": "valid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_influxql",
+        "body": "{\"db\":\"mcp_roles_a\",\"q\":\"SELECT cpu FROM metrics\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 200,
+        "content_type": "application/json",
+        "www_authenticate": null,
+        "body": [
+          {
+            "iox::measurement": "metrics",
+            "time": "2026-12-04T16:00:00",
+            "cpu": 11.5
+          },
+          {
+            "iox::measurement": "metrics",
+            "time": "2026-12-04T16:01:00",
+            "cpu": 22
+          },
+          {
+            "iox::measurement": "metrics",
+            "time": "2026-12-04T16:02:00",
+            "cpu": 13
+          }
+        ]
+      }
+    },
+    {
+      "id": "writer/valid/query_influxql_permitted",
+      "principal": "writer",
+      "sub": "e2e|writer",
+      "token": "valid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_influxql",
+        "body": "{\"db\":\"mcp_roles_a\",\"q\":\"SELECT cpu FROM metrics\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 200,
+        "content_type": "application/json",
+        "www_authenticate": null,
+        "body": [
+          {
+            "iox::measurement": "metrics",
+            "time": "2026-12-04T16:00:00",
+            "cpu": 11.5
+          },
+          {
+            "iox::measurement": "metrics",
+            "time": "2026-12-04T16:01:00",
+            "cpu": 22
+          },
+          {
+            "iox::measurement": "metrics",
+            "time": "2026-12-04T16:02:00",
+            "cpu": 13
+          }
+        ]
+      }
+    },
+    {
+      "id": "no_roles/valid/query_influxql_permitted",
+      "principal": "no_roles",
+      "sub": "e2e|no-roles",
+      "token": "valid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_influxql",
+        "body": "{\"db\":\"mcp_roles_a\",\"q\":\"SELECT cpu FROM metrics\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 403,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": ""
+      }
+    },
+    {
+      "id": "unknown/valid/query_influxql_permitted",
+      "principal": "unknown",
+      "sub": "e2e|unknown",
+      "token": "valid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_influxql",
+        "body": "{\"db\":\"mcp_roles_a\",\"q\":\"SELECT cpu FROM metrics\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 401,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": "{\"error\": \"the request was not authenticated\"}"
+      }
+    },
+    {
+      "id": "admin/admin_token/query_v1_permitted",
+      "principal": "admin",
+      "sub": null,
+      "token": "admin_token",
+      "request": {
+        "method": "GET",
+        "path": "/query?db=mcp_roles_a&q=SELECT+cpu+FROM+metrics"
+      },
+      "response": {
+        "status": 200,
+        "content_type": "application/json",
+        "www_authenticate": null,
+        "body": {
+          "results": [
+            {
+              "statement_id": 0,
+              "series": [
+                {
+                  "name": "metrics",
+                  "columns": ["time", "cpu"],
+                  "values": [
+                    ["2026-12-04T16:00:00Z", 11.5],
+                    ["2026-12-04T16:01:00Z", 22],
+                    ["2026-12-04T16:02:00Z", 13]
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "reader/valid/query_v1_permitted",
+      "principal": "reader",
+      "sub": "e2e|reader",
+      "token": "valid",
+      "request": {
+        "method": "GET",
+        "path": "/query?db=mcp_roles_a&q=SELECT+cpu+FROM+metrics"
+      },
+      "response": {
+        "status": 401,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": "{\"error\":\"unauthorized access\"}"
+      }
+    },
+    {
+      "id": "writer/valid/query_v1_permitted",
+      "principal": "writer",
+      "sub": "e2e|writer",
+      "token": "valid",
+      "request": {
+        "method": "GET",
+        "path": "/query?db=mcp_roles_a&q=SELECT+cpu+FROM+metrics"
+      },
+      "response": {
+        "status": 401,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": "{\"error\":\"unauthorized access\"}"
+      }
+    },
+    {
+      "id": "no_roles/valid/query_v1_permitted",
+      "principal": "no_roles",
+      "sub": "e2e|no-roles",
+      "token": "valid",
+      "request": {
+        "method": "GET",
+        "path": "/query?db=mcp_roles_a&q=SELECT+cpu+FROM+metrics"
+      },
+      "response": {
+        "status": 401,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": "{\"error\":\"unauthorized access\"}"
+      }
+    },
+    {
+      "id": "unknown/valid/query_v1_permitted",
+      "principal": "unknown",
+      "sub": "e2e|unknown",
+      "token": "valid",
+      "request": {
+        "method": "GET",
+        "path": "/query?db=mcp_roles_a&q=SELECT+cpu+FROM+metrics"
+      },
+      "response": {
+        "status": 401,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": "{\"error\": \"the request was not authenticated\"}"
+      }
+    },
+    {
+      "id": "admin/admin_token/ping",
+      "principal": "admin",
+      "sub": null,
+      "token": "admin_token",
+      "request": {
+        "method": "GET",
+        "path": "/ping"
+      },
+      "response": {
+        "status": 200,
+        "content_type": "application/json",
+        "www_authenticate": null,
+        "body": {
+          "product_name": "InfluxDB 3 Enterprise",
+          "version": "3.12.3",
+          "revision": "f1be18d166",
+          "process_id": "$PROCESS_ID"
+        }
+      }
+    },
+    {
+      "id": "reader/valid/ping",
+      "principal": "reader",
+      "sub": "e2e|reader",
+      "token": "valid",
+      "request": {
+        "method": "GET",
+        "path": "/ping"
+      },
+      "response": {
+        "status": 403,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": ""
+      }
+    },
+    {
+      "id": "writer/valid/ping",
+      "principal": "writer",
+      "sub": "e2e|writer",
+      "token": "valid",
+      "request": {
+        "method": "GET",
+        "path": "/ping"
+      },
+      "response": {
+        "status": 403,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": ""
+      }
+    },
+    {
+      "id": "no_roles/valid/ping",
+      "principal": "no_roles",
+      "sub": "e2e|no-roles",
+      "token": "valid",
+      "request": {
+        "method": "GET",
+        "path": "/ping"
+      },
+      "response": {
+        "status": 403,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": ""
+      }
+    },
+    {
+      "id": "unknown/valid/ping",
+      "principal": "unknown",
+      "sub": "e2e|unknown",
+      "token": "valid",
+      "request": {
+        "method": "GET",
+        "path": "/ping"
+      },
+      "response": {
+        "status": 401,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": "{\"error\": \"the request was not authenticated\"}"
+      }
+    },
+    {
+      "id": "admin/admin_token/write_permitted_database",
+      "principal": "admin",
+      "sub": null,
+      "token": "admin_token",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/write_lp?db=mcp_roles_a&precision=second",
+        "body": "metrics,host=a cpu=11.5 1796400000"
+      },
+      "response": {
+        "status": 204,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": ""
+      }
+    },
+    {
+      "id": "reader/valid/write_permitted_database",
+      "principal": "reader",
+      "sub": "e2e|reader",
+      "token": "valid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/write_lp?db=mcp_roles_a&precision=second",
+        "body": "metrics,host=a cpu=11.5 1796400000"
+      },
+      "response": {
+        "status": 403,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": ""
+      }
+    },
+    {
+      "id": "writer/valid/write_permitted_database",
+      "principal": "writer",
+      "sub": "e2e|writer",
+      "token": "valid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/write_lp?db=mcp_roles_a&precision=second",
+        "body": "metrics,host=a cpu=11.5 1796400000"
+      },
+      "response": {
+        "status": 204,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": ""
+      }
+    },
+    {
+      "id": "no_roles/valid/write_permitted_database",
+      "principal": "no_roles",
+      "sub": "e2e|no-roles",
+      "token": "valid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/write_lp?db=mcp_roles_a&precision=second",
+        "body": "metrics,host=a cpu=11.5 1796400000"
+      },
+      "response": {
+        "status": 403,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": ""
+      }
+    },
+    {
+      "id": "unknown/valid/write_permitted_database",
+      "principal": "unknown",
+      "sub": "e2e|unknown",
+      "token": "valid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/write_lp?db=mcp_roles_a&precision=second",
+        "body": "metrics,host=a cpu=11.5 1796400000"
+      },
+      "response": {
+        "status": 401,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": "{\"error\": \"the request was not authenticated\"}"
+      }
+    },
+    {
+      "id": "reader/wrong_audience/query_sql_permitted",
+      "principal": "reader",
+      "sub": "e2e|reader",
+      "token": "wrong_audience",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_sql",
+        "body": "{\"db\":\"mcp_roles_a\",\"q\":\"SELECT host, cpu, time FROM metrics ORDER BY time\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 401,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": "{\"error\": \"the request was not authenticated\"}"
+      }
+    },
+    {
+      "id": "reader/wrong_issuer/query_sql_permitted",
+      "principal": "reader",
+      "sub": "e2e|reader",
+      "token": "wrong_issuer",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_sql",
+        "body": "{\"db\":\"mcp_roles_a\",\"q\":\"SELECT host, cpu, time FROM metrics ORDER BY time\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 401,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": "{\"error\": \"the request was not authenticated\"}"
+      }
+    },
+    {
+      "id": "reader/expired/query_sql_permitted",
+      "principal": "reader",
+      "sub": "e2e|reader",
+      "token": "expired",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_sql",
+        "body": "{\"db\":\"mcp_roles_a\",\"q\":\"SELECT host, cpu, time FROM metrics ORDER BY time\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 401,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": "{\"error\": \"the request was not authenticated\"}"
+      }
+    },
+    {
+      "id": "reader/unknown_key/query_sql_permitted",
+      "principal": "reader",
+      "sub": "e2e|reader",
+      "token": "unknown_key",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_sql",
+        "body": "{\"db\":\"mcp_roles_a\",\"q\":\"SELECT host, cpu, time FROM metrics ORDER BY time\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 401,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": "{\"error\": \"the request was not authenticated\"}"
+      }
+    },
+    {
+      "id": "reader/not_a_jwt/query_sql_permitted",
+      "principal": "reader",
+      "sub": "e2e|reader",
+      "token": "not_a_jwt",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_sql",
+        "body": "{\"db\":\"mcp_roles_a\",\"q\":\"SELECT host, cpu, time FROM metrics ORDER BY time\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 401,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": "{\"error\": \"the request was not authenticated\"}"
+      }
+    },
+    {
+      "id": "reader/none/query_sql_permitted",
+      "principal": "reader",
+      "sub": "e2e|reader",
+      "token": "none",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/query_sql",
+        "body": "{\"db\":\"mcp_roles_a\",\"q\":\"SELECT host, cpu, time FROM metrics ORDER BY time\",\"format\":\"json\"}"
+      },
+      "response": {
+        "status": 401,
+        "content_type": null,
+        "www_authenticate": null,
+        "body": "{\"error\": \"the request was not authenticated\"}"
+      }
+    }
+  ]
+}
