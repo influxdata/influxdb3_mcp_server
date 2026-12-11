@@ -798,6 +798,35 @@ describe("HTTP transport in oauth mode: settings", () => {
       .filter((entry) => entry.startsWith('{"tool_name"'))
       .map((entry) => JSON.parse(entry));
 
+  it("reports InfluxDB refusing the server token as credential_invalid", async () => {
+    const refusing = createServer((req, res) => {
+      req.resume();
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "the request was not authenticated" }));
+    });
+    const port = await listen(refusing);
+    started.push({ close: () => close(refusing) });
+    const { issuer, mcp } = await start({
+      INFLUX_DB_INSTANCE_URL: `http://127.0.0.1:${port}/`,
+    });
+    const client = await connect(mcp.url, await issuer.token(mcp.resource));
+
+    const result = await client.callTool({
+      name: "query_sql",
+      arguments: { database: "db", query: "SELECT 1" },
+    });
+
+    const content = result.content as { type: string; text: string }[];
+    const body = JSON.parse(content.at(-1)!.text);
+    expect(result.isError).toBe(true);
+    expect(body.error).toMatchObject({
+      code: "credential_invalid",
+      recovery: "renew_credential",
+      status: 401,
+    });
+    expect(body.error.fix).toBeUndefined();
+  });
+
   it.each([
     ["the earlier handshake", undefined, "2025-11-25"],
     ["the 2026-07-28 revision", { pin: "2026-07-28" }, "2026-07-28"],
