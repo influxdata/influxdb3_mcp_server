@@ -7,10 +7,16 @@
 // Environment: INFLUX_DB_INSTANCE_URL, INFLUX_DB_TOKEN (admin), and
 // INFLUX_TEST_DATABASE, an existing database for the test resource token.
 //
-// It creates two tokens named mcp-tooltest-*, with a 1-hour expiry, then
-// deletes them. It never calls regenerate_operator_token. Token values are
-// redacted before anything is printed or saved.
+// It creates two tokens named mcp-tooltest-*, with a 1-hour expiry, waits
+// until each one shows up in its list, deletes them, and checks by name that
+// they're gone. On InfluxDB 3 Cloud a new token can take a while to show up,
+// and deleting it before then returns 404. A token it couldn't delete is
+// reported as left behind; it expires an hour after it was created.
+// TOKEN_VISIBLE_WAIT_MS sets how long to wait (default 60000). It never calls
+// regenerate_operator_token. Token values are redacted before anything is
+// printed or saved.
 import { existsSync, writeFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -81,6 +87,37 @@ async function call(tool, args = {}) {
   return entry;
 }
 
+const VISIBLE_WAIT_MS = Number(process.env.TOKEN_VISIBLE_WAIT_MS ?? 60_000);
+const POLL_MS = 2000;
+
+async function listedNames(listTool, name) {
+  const result = await client.callTool({
+    name: listTool,
+    arguments: { tokenName: name },
+  });
+  const text = (result.content ?? []).map((c) => c.text ?? "").join("\n");
+  try {
+    return JSON.parse(text.slice(text.indexOf("["))).map((row) => row.name);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Milliseconds until `name` is (or, with `listed` false, is no longer) in
+ * `listTool`, or null if that didn't happen within VISIBLE_WAIT_MS.
+ */
+async function msUntil(listTool, name, listed) {
+  const start = Date.now();
+  for (;;) {
+    if ((await listedNames(listTool, name)).includes(name) === listed) {
+      return Date.now() - start;
+    }
+    if (Date.now() - start >= VISIBLE_WAIT_MS) return null;
+    await sleep(POLL_MS);
+  }
+}
+
 const stamp = Date.now();
 const adminName = `mcp-tooltest-admin-${stamp}`;
 const resourceName = `mcp-tooltest-resource-${stamp}`;
@@ -100,14 +137,47 @@ const admin = await call("create_admin_token", {
   name: adminName,
   expiry_secs: 3600,
 });
-if (!resource.isError) await call("delete_token", { token_name: resourceName });
-if (!admin.isError) await call("delete_token", { token_name: adminName });
-await call("list_admin_tokens", { tokenName: "mcp-tooltest" });
-await call("list_resource_tokens", { tokenName: "mcp-tooltest" });
+const created = [
+  !resource.isError && { name: resourceName, list: "list_resource_tokens" },
+  !admin.isError && { name: adminName, list: "list_admin_tokens" },
+].filter(Boolean);
+
+const visibility = {};
+for (const token of created) {
+  visibility[token.name] = await msUntil(token.list, token.name, true);
+  console.log(
+    `listed ${token.name}: ${visibility[token.name] === null ? `not within ${VISIBLE_WAIT_MS} ms` : `after ${visibility[token.name]} ms`}`,
+  );
+}
+
+const unlisted = {};
+const leftBehind = [];
+for (const token of created) {
+  const deleted = await call("delete_token", { token_name: token.name });
+  unlisted[token.name] = await msUntil(token.list, token.name, false);
+  if (deleted.isError || unlisted[token.name] === null) {
+    leftBehind.push(token.name);
+  }
+}
+for (const name of leftBehind) {
+  console.log(`LEFT BEHIND ${name}: expires 1 hour after it was created`);
+}
 await client.close();
 
 const report = redact(
-  JSON.stringify({ advertised, adminName, resourceName, results }, null, 2),
+  JSON.stringify(
+    {
+      advertised,
+      adminName,
+      resourceName,
+      listed_after_ms: visibility,
+      unlisted_after_delete_ms: unlisted,
+      left_behind: leftBehind,
+      results,
+    },
+    null,
+    2,
+  ),
 );
 if (secrets.some((secret) => report.includes(secret))) {
   console.error("A token value survived redaction. Nothing was saved.");
@@ -117,4 +187,6 @@ if (outFile) {
   writeFileSync(outFile, `${report}\n`);
   console.log(`saved ${outFile}`);
 }
-process.exit(results.some((entry) => entry.isError) ? 1 : 0);
+process.exit(
+  results.some((entry) => entry.isError) || leftBehind.length > 0 ? 1 : 0,
+);

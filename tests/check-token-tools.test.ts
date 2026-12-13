@@ -64,6 +64,7 @@ describe("scripts/check-token-tools.mjs", () => {
         INFLUX_DB_INSTANCE_URL: fake.url,
         INFLUX_DB_TOKEN: CONFIGURED_TOKEN,
         INFLUX_TEST_DATABASE: "metrics",
+        TOKEN_VISIBLE_WAIT_MS: "0",
       },
     });
 
@@ -79,9 +80,11 @@ describe("scripts/check-token-tools.mjs", () => {
       "POST /api/v3/query_sql",
       "POST /api/v3/enterprise/configure/token",
       "POST /api/v3/configure/token/named_admin",
-      "DELETE /api/v3/configure/token",
+      "POST /api/v3/query_sql",
+      "POST /api/v3/query_sql",
       "DELETE /api/v3/configure/token",
       "POST /api/v3/query_sql",
+      "DELETE /api/v3/configure/token",
       "POST /api/v3/query_sql",
     ]);
     expect(calls.some((c) => c.includes("regenerate"))).toBe(false);
@@ -92,8 +95,14 @@ describe("scripts/check-token-tools.mjs", () => {
       expiry_secs: 3600,
     });
 
-    const { results } = JSON.parse(report);
+    const { results, left_behind, listed_after_ms, unlisted_after_delete_ms } =
+      JSON.parse(report);
     expect(results.every((r: { isError: boolean }) => !r.isError)).toBe(true);
+    expect(left_behind).toEqual([]);
+    expect(Object.values(listed_after_ms)).toEqual([null, null]);
+    for (const ms of Object.values(unlisted_after_delete_ms)) {
+      expect(ms).toEqual(expect.any(Number));
+    }
   });
 
   it("refuses to run without credentials", async () => {

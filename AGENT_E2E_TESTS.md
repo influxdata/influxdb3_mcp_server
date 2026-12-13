@@ -237,11 +237,17 @@ built server in a fixed order, with no agent:
 1. `list_admin_tokens` and `list_resource_tokens`.
 2. `create_resource_token`, read on one database, and `create_admin_token`.
    Both are named `mcp-tooltest-*` and expire after 1 hour.
-3. `delete_token` for each token that step 2 created.
-4. Both list tools again, filtered to `mcp-tooltest`, to confirm the deletes.
+3. Waits until each token appears in its list tool, up to 60 seconds
+   (`TOKEN_VISIBLE_WAIT_MS`), and records how long that took. On InfluxDB 3
+   Cloud a new token can take a while to appear, and deleting it before then
+   returns 404.
+4. `delete_token` for each token, then waits, up to the same limit, until
+   the token is gone from its list. A token whose delete failed, or that is
+   still listed, is reported as left behind; it expires an hour after it was
+   created.
 
 It redacts the configured token and every created token before it prints or saves anything.
-It exits 1 if any call fails.
+It exits 1 if any call fails or any token is left behind.
 
 ```sh
 pnpm run build
