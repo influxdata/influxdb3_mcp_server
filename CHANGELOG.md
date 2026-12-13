@@ -83,6 +83,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `write_line_protocol` resends a write that InfluxDB refused
+  (`write_unavailable` for a 429 or 503, and `write_connection_refused`)
+  before it answers: after 1 second, then 2 seconds, or after a
+  `Retry-After` of up to 5 seconds. Nothing was stored, so a resend can't
+  store a second copy. An agent can't wait between calls, and in the 2.1.0
+  evals it resent at once. When every attempt is refused, these errors now
+  have `recovery: "none"` and say not to resend in the same turn
+  ([#163](https://github.com/influxdata/influxdb3_mcp_server/issues/163)).
+- Every write error now has a `write` object with `stored`: `none` when
+  InfluxDB refused the request, `unknown` when the outcome isn't known.
+  Before, only errors that listed rejected lines had one, and an agent read
+  `access_outcome: "unknown"` as an unknown write outcome. `write.attempts`
+  is new, and present when the server resent the request
+  ([#164](https://github.com/influxdata/influxdb3_mcp_server/issues/164)).
+- Write errors that say to check which rows arrived now name `query_sql`
+  and what to match: the table, tag values, and time. For lines without a
+  timestamp they say a query can't prove which rows came from this write,
+  and to ask the user. The `write_line_protocol` description and `get_help`
+  recommend a timestamp on every line
+  ([#160](https://github.com/influxdata/influxdb3_mcp_server/issues/160)).
 - The MCP SDK moved from `@modelcontextprotocol/sdk` 1.32.0 to its 2.x
   packages: `@modelcontextprotocol/server` 2.4.0 at runtime, and
   `@modelcontextprotocol/client` 2.4.0 for tests and the smoke script.

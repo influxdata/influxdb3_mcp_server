@@ -1,7 +1,10 @@
 import type { WritePrecision } from "@influxdata/influxdb3-client";
 import { BaseConnectionService } from "./base-connection.service.js";
 import { InfluxProductType } from "../helpers/enums/influx-product-types.enum.js";
-import { resolveWriteError } from "./error-resolution.service.js";
+import {
+  OperationError,
+  resolveWriteError,
+} from "./error-resolution.service.js";
 
 export type Precision = "nanosecond" | "microsecond" | "millisecond" | "second";
 
@@ -17,6 +20,33 @@ const SHORT_PRECISION_UNIT: Record<Precision, WritePrecision> = {
   millisecond: "ms",
   second: "s",
 };
+
+// An agent can't wait between calls, so this server waits for it, but only
+// when the server refused the write and so stored nothing: then a resend
+// can't write a second copy (#163). Each entry is the wait before one more
+// attempt. A Retry-After longer than RETRY_AFTER_LIMIT_MS ends the retries,
+// so a tool call doesn't hang on a server that asks for a long pause.
+const RETRY_DELAYS_MS = [1000, 2000];
+const RETRY_AFTER_LIMIT_MS = 5000;
+const CODES_THAT_STORED_NOTHING = [
+  "write_unavailable",
+  "write_connection_refused",
+];
+
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => globalThis.setTimeout(resolve, ms));
+
+function delayBeforeResend(
+  error: OperationError,
+  attempt: number,
+): number | undefined {
+  if (!CODES_THAT_STORED_NOTHING.includes(error.code)) return undefined;
+  const planned = RETRY_DELAYS_MS[attempt - 1];
+  if (planned === undefined) return undefined;
+  const asked = error.retry_after_ms;
+  if (asked === undefined) return planned;
+  return asked <= RETRY_AFTER_LIMIT_MS ? asked : undefined;
+}
 
 const LINE_PROTOCOL_REQUEST_HEADERS = {
   "Content-Type": "text/plain; charset=utf-8",
@@ -65,10 +95,20 @@ export class WriteService {
         throw new Error(`Unsupported InfluxDB product type: ${product}`);
     }
 
-    try {
-      await send();
-    } catch (error) {
-      throw resolveWriteError(error, database, { lineProtocol, acceptPartial });
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await send();
+        return;
+      } catch (error) {
+        const resolved = resolveWriteError(error, database, {
+          lineProtocol,
+          acceptPartial,
+          attempts: attempt,
+        });
+        const delay = delayBeforeResend(resolved, attempt);
+        if (delay === undefined) throw resolved;
+        await sleep(delay);
+      }
     }
   }
 

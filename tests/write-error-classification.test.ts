@@ -111,7 +111,7 @@ describe("resolveWriteError", () => {
     expect(error.code).toBe("not_found_or_denied");
     expect(error.recovery).toBe("none");
     expect(error.message).toMatch(/^Access denied or not found: /);
-    expect(error.write).toBeUndefined();
+    expect(error.write).toMatchObject({ stored: "none", lines_rejected: 0 });
     expect(redactCredentials(error.fix ?? "")).toBe(error.fix);
   });
 
@@ -141,13 +141,21 @@ describe("resolveWriteError", () => {
     ["a recorded WAL-full 429", CORE_429_V3_WAL_BUFFER_FULL, undefined],
     ["a 429 with Retry-After", SYNTHETIC_429_RETRY_AFTER_2S, 2000],
     ["a 503", SYNTHETIC_503_WITHOUT_BODY, undefined],
-  ])("makes %s retryable", (_case, fixture, retryAfter) => {
-    const error = resolveWriteError(fixture, "db", coreEnterprise("m v=1"));
-    expect(error.code).toBe("write_unavailable");
-    expect(error.recovery).toBe("retry");
-    expect(error.retry_after_ms).toBe(retryAfter);
-    expect(operationErrorDetails(error, "write_failed").retryable).toBe(true);
-  });
+  ])(
+    "reports %s as nothing stored, not to resend in this turn",
+    (_case, fixture, retryAfter) => {
+      const error = resolveWriteError(fixture, "db", coreEnterprise("m v=1"));
+      expect(error.code).toBe("write_unavailable");
+      expect(error.recovery).toBe("none");
+      expect(error.retry_after_ms).toBe(retryAfter);
+      expect(error.write?.stored).toBe("none");
+      expect(error.fix).toMatch(/nothing was written/);
+      expect(error.fix).toMatch(/Don't resend in this turn/);
+      expect(operationErrorDetails(error, "write_failed").retryable).toBe(
+        false,
+      );
+    },
+  );
 
   it("caps the message at five lines but keeps the full list up to 100", () => {
     const entries = Array.from({ length: 120 }, (_, i) => ({
@@ -209,8 +217,9 @@ describe("resolveWriteError", () => {
         `${LISTED} of the ${REJECTED} rejected lines`,
       );
       expect(error.fix).toContain(
-        "Check which rows arrived before resending any unlisted lines.",
+        "Before resending an unlisted line, check whether it arrived.",
       );
+      expect(error.fix).toMatch(/without a timestamp .* Ask the user/);
     });
 
     it("requires checking which rows arrived even when every line has a distinct timestamped point", () => {
@@ -227,8 +236,9 @@ describe("resolveWriteError", () => {
         `${LISTED} of the ${REJECTED} rejected lines`,
       );
       expect(error.fix).toContain(
-        "Check which rows arrived before resending any unlisted lines.",
+        "Before resending an unlisted line, check whether it arrived.",
       );
+      expect(error.fix).toMatch(/query_sql .* tag values and time/);
     });
   });
 
@@ -247,11 +257,10 @@ it.each([
   ["v3 plain text", CORE_429_V3_WAL_BUFFER_FULL, "wal buffer is full"],
   ["v2 JSON", CORE_429_V2_WAL_BUFFER_FULL, "wal buffer full with 1 ops"],
 ])(
-  "retries a WAL-full 429 (%s) and passes its text through",
+  "reports a WAL-full 429 (%s) as unavailable and passes its text through",
   (_body, fixture, text) => {
     const error = resolveWriteError(fixture, "db", coreEnterprise("m v=1"));
     expect(error.code).toBe("write_unavailable");
-    expect(error.recovery).toBe("retry");
     expect(error.message).toContain(text);
   },
 );
@@ -268,17 +277,18 @@ const TIMESTAMPED_BATCH = "m,host=a v=1 1700000000\nm,host=b v=2 1700000001";
 const BATCH_WITH_UNTIMESTAMPED_LINE = "m,host=a v=1 1700000000\nm,host=b v=2";
 
 describe("write failures where the server may not have answered", () => {
-  it("retries a refused connection and says nothing was written", () => {
+  it("says nothing was written after a refused connection", () => {
     const error = resolveWriteError(
       networkError("ECONNREFUSED"),
       "db",
       coreEnterprise(BATCH_WITH_UNTIMESTAMPED_LINE),
     );
     expect(error.code).toBe("write_connection_refused");
-    expect(error.recovery).toBe("retry");
+    expect(error.recovery).toBe("none");
+    expect(error.write?.stored).toBe("none");
     expect(error.fix).toMatch(/nothing was written/);
     expect(error.fix).not.toMatch(/second point/);
-    expect(operationErrorDetails(error, "write_failed").retryable).toBe(true);
+    expect(operationErrorDetails(error, "write_failed").retryable).toBe(false);
   });
 
   it.each([

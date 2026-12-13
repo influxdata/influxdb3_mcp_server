@@ -95,7 +95,7 @@ describe("an /api/v2/write partial write on Cloud Dedicated and Cloud Serverless
       v2Write(V2_PARTIAL_WRITE_BATCH),
     );
     expect(error.code).toBe("write_failed");
-    expect(error.write).toBeUndefined();
+    expect(error.write).toMatchObject({ stored: "unknown", lines_rejected: 0 });
     expect(error.message).toContain("multiple instances of 'host' tag found");
   });
 });
