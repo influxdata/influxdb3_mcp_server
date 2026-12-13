@@ -38,7 +38,7 @@ Examples:
 Rules:
 - Tags are indexed metadata (strings only), fields contain actual data
 - Tag values cannot contain spaces, use quotes for field string values
-- Timestamp is optional (nanoseconds since Unix epoch)
+- Timestamp is optional, but put one on every line. Its unit is the precision parameter. When a write's outcome is unknown, resending timestamped lines can't store a second point, and query_sql can match each line by its tags and time.
 - Escape special characters in tag values: spaces, commas, equals signs
 - Multiple measurements can be written in one call (separate by newlines)
 

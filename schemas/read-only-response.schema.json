@@ -665,6 +665,11 @@
         },
         "rejected_lines_truncated": {
           "type": "boolean"
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 2,
+          "description": "How many times this server sent the request. Present only when it resent a refused write."
         }
       }
     }

@@ -337,6 +337,12 @@ export function operationErrorDetails(error: unknown, fallback: string) {
   };
 }
 
+/**
+ * What a failed write stored. Every write error carries one, so `stored` is
+ * always present. `lines_rejected` counts lines the server rejected for their
+ * content: 0 when it refused the whole request. `attempts` is present when
+ * this server sent the request more than once.
+ */
 export interface WriteOutcome {
   accept_partial?: boolean;
   stored: "some" | "none" | "unknown";
@@ -345,6 +351,7 @@ export interface WriteOutcome {
   lines_rejected: number;
   rejected_lines: RejectedLine[];
   rejected_lines_truncated: boolean;
+  attempts?: number;
 }
 
 function retryAfterMs(error: unknown): number | undefined {
@@ -426,7 +433,7 @@ function clientStoppedWaiting(error: unknown): boolean {
 export function resolveWriteError(
   error: any,
   database: string,
-  request: { lineProtocol: string; acceptPartial?: boolean },
+  request: { lineProtocol: string; acceptPartial?: boolean; attempts?: number },
 ): OperationError {
   const { status, body } = normalizeError(error);
   const detail = resolveErrorMessage(
@@ -443,31 +450,62 @@ export function resolveWriteError(
 
   const records = lineProtocolRecords(request.lineProtocol);
   const rejected = rejectedLinesOf(error, body);
-  const write = writeOutcome(rejected, records.length, request.acceptPartial);
-  const stored = write?.stored ?? "unknown";
-  const fail = (code: string, recovery: Recovery, fix?: string) =>
+  const rejectedWrite = writeOutcome(
+    rejected,
+    records.length,
+    request.acceptPartial,
+  );
+  const stored = rejectedWrite?.stored ?? "unknown";
+  const attempts =
+    request.attempts !== undefined && request.attempts > 1
+      ? { attempts: request.attempts }
+      : {};
+  const fail = (
+    code: string,
+    recovery: Recovery,
+    fix?: string,
+    storedWithoutRejectedLines: WriteOutcome["stored"] = "unknown",
+  ) =>
     new OperationError(message, code, {
       recovery,
       status,
       retryAfterMs: retryAfter,
       timeoutOrigin,
       fix,
-      write,
+      write: {
+        ...(rejectedWrite ?? {
+          ...(request.acceptPartial !== undefined && {
+            accept_partial: request.acceptPartial,
+          }),
+          stored: storedWithoutRejectedLines,
+          stored_source: "inferred",
+          lines_submitted: records.length,
+          lines_rejected: 0,
+          rejected_lines: [],
+          rejected_lines_truncated: false,
+        }),
+        ...attempts,
+      },
     });
+  const nothingStored = (code: string, recovery: Recovery, fix?: string) =>
+    fail(code, recovery, fix, "none");
   const everyLineHasTimestamp = records.every(hasExplicitTimestamp);
+  const checkWithQuery = everyLineHasTimestamp
+    ? "To check, run query_sql on the table and match each line's tag values and time."
+    : "Lines without a timestamp can't be matched to this write: a query can't tell a row from this request apart from an older one. Ask the user before resending them.";
   const resend =
-    stored === "some" && write?.rejected_lines_truncated
-      ? `write.rejected_lines lists ${write.rejected_lines.length} of the ${write.lines_rejected} rejected lines, so a line that isn't listed may have been written or rejected. Fix and resend the listed lines. Check which rows arrived before resending any unlisted lines.`
+    stored === "some" && rejectedWrite?.rejected_lines_truncated
+      ? `write.rejected_lines lists ${rejectedWrite.rejected_lines.length} of the ${rejectedWrite.lines_rejected} rejected lines, so a line that isn't listed may have been written or rejected. Fix and resend the listed lines. Before resending an unlisted line, check whether it arrived. ${checkWithQuery}`
       : stored === "some"
         ? "Lines that aren't listed in write.rejected_lines were written; resend only the rejected lines."
         : stored === "none"
           ? "Nothing from this request was written; resend the whole batch."
-          : "Check which lines were stored before resending.";
+          : `Check which lines were stored before resending. ${checkWithQuery}`;
 
   const access =
     status === undefined ? undefined : ACCESS_FAILURE_BY_STATUS[status];
   if (access) {
-    return fail(
+    return nothingStored(
       access.code,
       access.recovery,
       status === 403
@@ -480,21 +518,32 @@ export function resolveWriteError(
       ? fail(
           "write_outcome_unknown",
           "retry",
-          `${whatHappened}, so the write may or may not have been stored. Every line has a timestamp, so resending stores no second copy. Wait, then resend the same request a small number of times before reporting the failure.`,
+          `${whatHappened}, so the write may or may not have been stored. Every line has a timestamp, so resending stores no second copy. Resend the same request once; if that fails too, report the failure. ${checkWithQuery}`,
         )
       : fail(
           "write_outcome_unknown",
           "none",
-          `${whatHappened}, so the write may or may not have been stored. Lines without a timestamp get the server's time, so if the first attempt was stored, a resend writes a second point at a later time. Don't resend automatically: check whether the rows arrived, or ask the user.`,
+          `${whatHappened}, so the write may or may not have been stored. Lines without a timestamp get the server's time, so if the first attempt was stored, a resend writes a second point at a later time. Don't resend automatically. ${checkWithQuery}`,
         );
+  const refusedAfterRetries = (refusal: string) => {
+    const tries =
+      request.attempts !== undefined && request.attempts > 1
+        ? ` This server already sent the request ${request.attempts} times, waiting between attempts.`
+        : "";
+    const wait =
+      retryAfter !== undefined
+        ? ` The server asked to wait ${Math.ceil(retryAfter / 1000)} s before trying again.`
+        : "";
+    return `${refusal}, so nothing was written.${tries}${wait} Don't resend in this turn: report the failure and offer to try again later.`;
+  };
   if (
     status !== undefined &&
     STATUSES_WHERE_SERVER_REJECTED_THE_WRITE.includes(status)
   ) {
-    return fail(
+    return nothingStored(
       "write_unavailable",
-      "retry",
-      "The server is temporarily refusing writes. Wait (retry_after_ms when present), then resend the same request a small number of times before reporting the failure.",
+      "none",
+      refusedAfterRetries("The server is temporarily refusing writes"),
     );
   }
   if (
@@ -506,10 +555,12 @@ export function resolveWriteError(
   const networkCode =
     status === undefined ? networkErrorCode(error) : undefined;
   if (networkCode === CONNECTION_REFUSED) {
-    return fail(
+    return nothingStored(
       "write_connection_refused",
-      "retry",
-      "The server refused the connection, so nothing was written. It may be restarting: wait, then resend the same request a small number of times before reporting the failure.",
+      "none",
+      refusedAfterRetries(
+        "The server refused the connection; it may be restarting",
+      ),
     );
   }
   if (networkCode === CONNECTION_RESET) {
@@ -519,14 +570,14 @@ export function resolveWriteError(
     return outcomeUnknown("The client stopped waiting for the server's answer");
   }
   if (status === 413) {
-    return fail(
+    return nothingStored(
       "write_too_large",
       "narrow",
       "Split the data into smaller batches and write them separately.",
     );
   }
   if (status === 500 && /must enable ingest mode/u.test(detail)) {
-    return fail(
+    return nothingStored(
       "write_node_not_ingest",
       "change_endpoint",
       "INFLUX_DB_INSTANCE_URL points at a node that doesn't run ingest mode. Point it at an ingest node.",
