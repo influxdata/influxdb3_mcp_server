@@ -7,17 +7,6 @@ const envFile =
 
 dotenv.config({ path: envFile, override: false, quiet: true });
 
-const claireAliases = {
-  INFLUX_DB_INSTANCE_URL: "INFLUXDB3_CLOUD_URL",
-  INFLUX_DB_TOKEN: "INFLUXDB3_CLOUD_TOKEN",
-  INFLUX_TEST_DATABASE: "INFLUXDB3_CLOUD_BUCKET",
-  INFLUX_TEST_ORG: "INFLUXDB3_CLOUD_ORG",
-};
-
-for (const [runtimeName, claireName] of Object.entries(claireAliases)) {
-  process.env[runtimeName] ||= process.env[claireName];
-}
-
 const requiredVariables = [
   "INFLUX_DB_INSTANCE_URL",
   "INFLUX_DB_TOKEN",
@@ -33,7 +22,7 @@ if (invalidVariables.length > 0) {
   console.error(
     `Cloud Serverless tests require ${invalidVariables.join(
       ", ",
-    )}. Set the INFLUXDB3_CLOUD_* aliases or MCP runtime variables in ${envFile} or in the process environment.`,
+    )}. Set them in ${envFile} or in the process environment.`,
   );
   process.exit(2);
 }
