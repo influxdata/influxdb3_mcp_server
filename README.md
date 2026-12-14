@@ -1078,19 +1078,29 @@ The following message shows a duplicate tag key.
 Bad request: invalid line protocol - multiple instances of 'region' tag found
 ```
 
-A failed write also has `error.code` and `error.recovery`. These have
-`recovery: "retry"`:
+A failed write also has `error.code`, `error.recovery`, and `write.stored`,
+which says whether anything was stored: `some`, `none`, or `unknown`.
 
-- HTTP 429 and 503 return `write_unavailable`. The server refused the write and stored nothing.
-- A refused connection returns `write_connection_refused`. The server stored nothing.
+When InfluxDB refuses a write, `write_line_protocol` waits and resends it
+before it answers: after 1 second, then after 2 seconds, or after the
+`Retry-After` time when InfluxDB sends one of 5 seconds or less. A longer
+`Retry-After` ends the retries. Nothing was stored, so a resend can't store
+a second copy. If every attempt is refused, the error has `recovery: "none"`,
+`write.stored: "none"`, and `write.attempts`, and says to report the failure
+and offer to try again later:
+
+- HTTP 429 and 503 return `write_unavailable`.
+- A refused connection returns `write_connection_refused`.
 
 A `504`, a connection that closes before a reply, or a write the server
 doesn't answer in time is `write_outcome_unknown`: the write may or may not have been stored. It has
 `recovery: "retry"` only when every line has a timestamp, because resending
 such a batch stores no second copy. A line without a timestamp gets the
 server's time, so resending a stored write adds a second point at a later
-time. For those batches the recovery is `none`, and the error says to check
-whether the rows arrived, or to ask the user, before resending. The time
+time. For those batches the recovery is `none`, and the error says to ask the user
+before resending: a query can't tell a row from this write apart from an
+older one. For timestamped lines, it says to check with `query_sql`, matching
+each line's tag values and time. The time
 limit is 30 seconds on Core, Enterprise, and Clustered, and the client
 library's default of 10 seconds on Cloud Dedicated and Cloud Serverless.
 
@@ -1102,6 +1112,7 @@ The error is `write_lines_rejected`, and `write.rejected_lines` lists the reject
 Resend only those lines.
 When the server's message doesn't name the rejected lines, `write.stored` is `unknown`.
 Check which rows arrived before you resend.
+Lines with a timestamp can be checked with `query_sql`; lines without one can't.
 The `acceptPartial` and `noSync` parameters apply only to Core and Enterprise.
 Other products ignore them.
 

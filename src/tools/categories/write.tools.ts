@@ -19,7 +19,7 @@ Components:
 - measurement: table/measurement name (required)
 - tags: indexed metadata (optional) - comma-separated key=value pairs
 - fields: actual data (required) - space-separated from tags, comma-separated key=value pairs  
-- timestamp: optional timestamp (precision must be specified in tool parameters)
+- timestamp: optional, but put one on every line (precision must be specified in tool parameters). If a write's outcome is unknown, a resend of timestamped lines can't store a second point, and query_sql can find each line by its time.
 
 Field Value Types:
 - Strings: "quoted string"
@@ -35,7 +35,7 @@ humidity,location=office value=45i 1640995201
 
 Important: Always specify correct precision parameter to match your timestamp format. Use any precision if writing data with no timestamp. Escaping required for special characters in tags/fields.
 
-Errors: a failed write returns "Error: <message>", then a line saying what to do next; follow it. When lines were rejected, the message lists each one by line number. Retry only when told to, a few times at most. For an undeclared table or column, don't rename fields to get past the check; report which one must be declared.`,
+Errors: a failed write returns "Error: <message>", then a line saying what to do next; follow it. write.stored says whether anything was stored. When lines were rejected, the message lists each one by line number. When the server refuses a write, this tool waits and resends it before answering, so don't resend it yourself in the same turn. Resend only when told to. For an undeclared table or column, don't rename fields to get past the check; report which one must be declared.`,
       inputSchema: {
         type: "object",
         properties: {
