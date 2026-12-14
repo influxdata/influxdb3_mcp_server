@@ -81,7 +81,7 @@ function parseJsonArray(text: string): unknown[] | undefined {
   }
 }
 
-function splitCsvRecordsKeepingNewlines(text: string): string[] {
+export function splitCsvRecordsKeepingNewlines(text: string): string[] {
   const lines: string[] = [];
   let start = 0;
   let inQuotes = false;

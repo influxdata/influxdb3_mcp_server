@@ -1,3 +1,5 @@
+import { splitCsvRecordsKeepingNewlines } from "../services/query-payload.js";
+
 /**
  * Optional size cap for the result of `execute_query`.
  *
@@ -129,14 +131,20 @@ function rowViewOf(result: unknown, format: string): RowView {
     };
   }
   if (typeof result === "string") {
-    // csv / jsonl / pretty: one record per line; csv has a header line that
-    // does not count as a row but is always kept.
+    if (format === "csv") {
+      const [header = "", ...records] = splitCsvRecordsKeepingNewlines(result);
+      return {
+        total: records.length,
+        limit: (rows) => header + records.slice(0, rows).join(""),
+        serialize: String,
+      };
+    }
     const lines = result.split("\n");
-    const header = format === "csv" ? 1 : 0;
     return {
-      total: Math.max(lines.length - header, 0),
-      limit: (rows) => lines.slice(0, rows + header),
-      serialize: (value) => (value as string[]).join("\n"),
+      total: lines.length,
+      limit: (rows) => lines.slice(0, rows),
+      serialize: (value) =>
+        typeof value === "string" ? value : (value as string[]).join("\n"),
     };
   }
   return { total: 0, limit: (): unknown => result, serialize: prettyJson };

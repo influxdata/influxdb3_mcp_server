@@ -306,7 +306,7 @@ export class QueryService {
           code: "result_size_limit",
           message:
             kept.length === 0
-              ? `The first row is larger than the ${maxChars} character size limit, so no rows were returned. Select fewer or shorter columns, or aggregate.`
+              ? `${rowBounded.length ? "The first row" : "The result header"} is larger than the ${maxChars} character size limit, so no rows were returned. Select fewer or shorter columns, or aggregate.`
               : `Returned ${kept.length} of ${rowBounded.length} fetched rows; the rest would exceed the ${maxChars} character size limit, so more rows may exist. Raising maxRows does not help: select fewer columns, aggregate, or narrow the time range.`,
         });
       }
@@ -335,7 +335,8 @@ export class QueryService {
         db: database,
         q: safety.normalizedQuery,
         format: payload.format,
-        rows: payload.renderRows(kept),
+        // A CSV header can exceed the bound even after every record is dropped.
+        rows: size.limited && kept.length === 0 ? [] : payload.renderRows(kept),
         metadata: {
           request_id: requestId,
           query_id: history?.id || queryId,
