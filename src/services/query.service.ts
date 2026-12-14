@@ -1,28 +1,29 @@
-/**
- * InfluxDB Query Service
- *
- * Handles query operations using InfluxDB v3 SQL API
- */
-
 import { BaseConnectionService } from "./base-connection.service.js";
 import type { HttpClientService } from "./http-client.service.js";
 import type { QParamType } from "@influxdata/influxdb3-client";
 import { z } from "zod";
 import { InfluxProductType } from "../helpers/enums/influx-product-types.enum.js";
 import { QueryLanguage, QuerySafetyService } from "./query-safety.service.js";
-import { resolveOperationError } from "./error-resolution.service.js";
+import {
+  OperationError,
+  resolveOperationError,
+} from "./error-resolution.service.js";
 import { createRequestId } from "./telemetry.service.js";
+import { queryV1, v1SeriesRows } from "./v1-query.js";
 import {
   decodePayload,
   returnedQueryFormat,
   type DecodedPayload,
   type QueryFormat,
 } from "./query-payload.js";
+import { fitRecordsToSize, loadQueryMaxChars } from "./result-size.js";
 import {
   assertQuerySupported,
-  READ_ONLY_FORMATS,
+  ROW_COUNTABLE_READ_ONLY_FORMATS,
   unsupportedOption,
 } from "./query-capabilities.js";
+
+const BUCKET_WITHOUT_DBRP_MAPPING = /database not found/iu;
 
 export interface QueryResult {
   results?: any[];
@@ -105,7 +106,7 @@ type QueryCompletion =
       completeness: "capped";
       truncated: true;
       cap: number;
-      cap_source: "server_bound" | "query_limit";
+      cap_source: "server_bound" | "query_limit" | "size_bound";
     }
   | {
       completeness: "interrupted";
@@ -166,12 +167,6 @@ export class QueryService {
     this.baseService = baseService;
   }
 
-  /**
-   * Execute SQL query (single entrypoint for all product types)
-   * For core/enterprise: HTTP API
-   * For cloud-dedicated: influxdb3 client
-   * For clustered: HTTP API (/query)
-   */
   async executeQuery(
     query: string,
     database: string,
@@ -188,11 +183,10 @@ export class QueryService {
     assertQuerySupported(connectionInfo.type, "sql", options);
     switch (connectionInfo.type) {
       case InfluxProductType.CloudDedicated:
-        return this.executeCloudDedicatedQuery(query, database, options);
-      case InfluxProductType.Clustered:
-        return this.executeClusteredQuery(query, database, options);
       case InfluxProductType.CloudServerless:
-        return this.executeCloudServerlessQuery(query, database, options);
+        return this.executeFlightSqlQuery(query, database, options);
+      case InfluxProductType.Clustered:
+        return this.executeV1Query(query, database, options);
       case InfluxProductType.Core:
       case InfluxProductType.Enterprise:
         return this.executeCoreEnterpriseQuery(query, database, {
@@ -259,7 +253,7 @@ export class QueryService {
         this.baseService.getConnectionInfo().type,
         language,
         { format, timeoutMs: options.timeoutMs },
-        READ_ONLY_FORMATS,
+        ROW_COUNTABLE_READ_ONLY_FORMATS,
       );
       const payload = await this.executeReadOnlyQuery(
         language,
@@ -272,31 +266,51 @@ export class QueryService {
         },
       );
       const serverCapped = payload.records.length > maxRows;
-      const kept = serverCapped
+      const rowBounded = serverCapped
         ? payload.records.slice(0, maxRows)
         : payload.records;
-      // Filling the caller's own LIMIT does not prove more rows exist, so it
-      // is reported as capped with a "may" warning rather than asserted.
-      const queryLimit = safety.queryLimit;
-      const limitReached =
-        !serverCapped && queryLimit !== undefined && kept.length >= queryLimit;
-      const completion: SuccessfulQueryCompletion = serverCapped
+      const maxChars = loadQueryMaxChars();
+      const size = fitRecordsToSize(rowBounded, payload.renderRows, maxChars);
+      const kept = size.limited ? rowBounded.slice(0, size.keep) : rowBounded;
+      const callerLimit = safety.queryLimit;
+      const callerLimitFilledMoreRowsMayExist =
+        !serverCapped &&
+        !size.limited &&
+        callerLimit !== undefined &&
+        kept.length >= callerLimit;
+      const completion: SuccessfulQueryCompletion = size.limited
         ? {
             completeness: "capped",
             truncated: true,
-            cap: maxRows,
-            cap_source: "server_bound",
+            cap: maxChars,
+            cap_source: "size_bound",
           }
-        : limitReached
+        : serverCapped
           ? {
               completeness: "capped",
               truncated: true,
-              cap: queryLimit,
-              cap_source: "query_limit",
+              cap: maxRows,
+              cap_source: "server_bound",
             }
-          : { completeness: "complete", truncated: false };
+          : callerLimitFilledMoreRowsMayExist
+            ? {
+                completeness: "capped",
+                truncated: true,
+                cap: callerLimit,
+                cap_source: "query_limit",
+              }
+            : { completeness: "complete", truncated: false };
       const warnings = [...safety.warnings];
-      if (limitReached) {
+      if (size.limited) {
+        warnings.push({
+          code: "result_size_limit",
+          message:
+            kept.length === 0
+              ? `${rowBounded.length ? "The first row" : "The result header"} is larger than the ${maxChars} character size limit, so no rows were returned. Select fewer or shorter columns, or aggregate.`
+              : `Returned ${kept.length} of ${rowBounded.length} fetched rows; the rest would exceed the ${maxChars} character size limit, so more rows may exist. Raising maxRows does not help: select fewer columns, aggregate, or narrow the time range.`,
+        });
+      }
+      if (callerLimitFilledMoreRowsMayExist) {
         warnings.push({
           code: "limit_reached",
           message: `Returned ${kept.length} rows, the query's own LIMIT ${safety.queryLimit}; more rows may exist.`,
@@ -316,11 +330,13 @@ export class QueryService {
 
       return {
         ok: true,
-        access_outcome: kept.length ? "data" : "empty",
+        // Rows dropped for size still mean the query matched data.
+        access_outcome: rowBounded.length ? "data" : "empty",
         db: database,
         q: safety.normalizedQuery,
         format: payload.format,
-        rows: payload.render(kept),
+        // A CSV header can exceed the bound even after every record is dropped.
+        rows: size.limited && kept.length === 0 ? [] : payload.renderRows(kept),
         metadata: {
           request_id: requestId,
           query_id: history?.id || queryId,
@@ -359,7 +375,12 @@ export class QueryService {
     } catch (error: any) {
       const duration = Date.now() - started;
       if (error instanceof InterruptedQueryError) {
-        error.rows = error.rows.slice(0, maxRows);
+        // Partial rows count against the same bounds; the result already says it is partial.
+        const bounded = error.rows.slice(0, maxRows);
+        error.rows = bounded.slice(
+          0,
+          fitRecordsToSize(bounded, (rows) => rows, loadQueryMaxChars()).keep,
+        );
         error.metadata = {
           request_id: requestId,
           query_id: queryId,
@@ -455,8 +476,8 @@ export class QueryService {
       return decodePayload(raw, options.format);
     }
 
-    const raw = await this.executeInfluxqlQuery(query, database, options);
-    return decodePayload(raw, options.format);
+    const rows = await this.executeInfluxqlQuery(query, database, options);
+    return decodePayload(rows, options.format);
   }
 
   private async findQueryHistoryMetadata(
@@ -529,10 +550,19 @@ export class QueryService {
           database,
           options,
         );
-      case InfluxProductType.CloudDedicated:
       case InfluxProductType.CloudServerless:
+        return v1SeriesRows(
+          await this.executeCloudServerlessInfluxqlQuery(
+            query,
+            database,
+            options,
+          ),
+        );
+      case InfluxProductType.CloudDedicated:
       case InfluxProductType.Clustered:
-        return this.executeClusteredQuery(query, database, options);
+        return v1SeriesRows(
+          await this.executeV1Query(query, database, options),
+        );
       default:
         throw new Error(
           `InfluxQL queries are not supported for ${connectionInfo.type}`,
@@ -540,9 +570,6 @@ export class QueryService {
     }
   }
 
-  /**
-   * Query for core/enterprise (HTTP API)
-   */
   private async executeCoreEnterpriseQuery(
     query: string,
     database: string,
@@ -602,7 +629,7 @@ export class QueryService {
         ...(options.timeoutMs !== undefined && { timeout: options.timeoutMs }),
       });
     } catch (error: any) {
-      this.handleQueryError(error);
+      throw resolveOperationError(error);
     }
 
     const format = returnedQueryFormat(response.contentType, requestedFormat);
@@ -613,21 +640,13 @@ export class QueryService {
       return { data: response.text, format };
     }
 
-    // A JSON body that does not parse, or a stream that failed, means the
-    // server began a result it did not finish. An empty result is `[]`, so
-    // an empty body is unfinished too. Keep the rows that arrived whole;
-    // never report the partial result as a successful one.
-    if (!response.interruption) {
-      try {
-        return { data: JSON.parse(response.text), format };
-      } catch {
-        // Fall through to the interrupted result.
-      }
-    }
+    const finishedJsonBody = response.interruption
+      ? undefined
+      : parseFinishedJsonBody(response.text);
+    if (finishedJsonBody) return { data: finishedJsonBody.value, format };
     throw new InterruptedQueryError(
-      completeArrayElements(response.text),
-      response.interruption?.message ??
-        "the response ended before the result was complete",
+      wholeElementsOfUnfinishedJsonArray(response.text),
+      response.interruption?.message ?? UNFINISHED_RESPONSE_REASON,
     );
   }
 
@@ -642,10 +661,7 @@ export class QueryService {
     }
   }
 
-  /**
-   * Query for cloud-dedicated/clustered (influxdb3 client)
-   */
-  private async executeCloudDedicatedQuery(
+  private async executeFlightSqlQuery(
     query: string,
     database: string,
     options: {
@@ -658,24 +674,21 @@ export class QueryService {
     try {
       const client = this.baseService.getClient();
       if (!client) throw new Error("InfluxDB client not initialized");
-      const result = client.queryPoints(query, database, {
+      const result = client.query(query, database, {
         type: "sql",
         ...(params !== undefined && { params }),
       });
-      const rows: any[] = [];
+      const rows: Record<string, unknown>[] = [];
       for await (const row of result) {
-        rows.push(row);
+        rows.push(jsonSafeFlightRow(row));
       }
       return rows;
     } catch (error: any) {
-      this.handleQueryError(error);
+      throw resolveOperationError(error);
     }
   }
 
-  /**
-   * Query for clustered (HTTP API)
-   */
-  private async executeClusteredQuery(
+  private async executeV1Query(
     query: string,
     database: string,
     options: {
@@ -685,7 +698,7 @@ export class QueryService {
   ): Promise<any> {
     try {
       const httpClient = this.baseService.getInfluxHttpClient();
-      const response = await httpClient.get("/query", {
+      const response = await queryV1(httpClient, {
         params: {
           db: database,
           q: query,
@@ -695,14 +708,11 @@ export class QueryService {
       });
       return response;
     } catch (error: any) {
-      this.handleQueryError(error);
+      throw resolveOperationError(error);
     }
   }
 
-  /**
-   * Query for cloud-serverless (influxdb3 client)
-   */
-  private async executeCloudServerlessQuery(
+  private async executeCloudServerlessInfluxqlQuery(
     query: string,
     database: string,
     options: {
@@ -710,22 +720,20 @@ export class QueryService {
       timeoutMs?: number;
     },
   ): Promise<any> {
-    const params = this.flightParams(options);
-
     try {
-      const client = this.baseService.getClient();
-      if (!client) throw new Error("InfluxDB client not initialized");
-      const result = client.queryPoints(query, database, {
-        type: "sql",
-        ...(params !== undefined && { params }),
-      });
-      const rows: any[] = [];
-      for await (const row of result) {
-        rows.push(row);
+      return await this.executeV1Query(query, database, options);
+    } catch (error) {
+      if (
+        error instanceof OperationError &&
+        BUCKET_WITHOUT_DBRP_MAPPING.test(error.message)
+      ) {
+        throw new OperationError(
+          `${error.message}. Either bucket '${database}' doesn't exist, or it has no DBRP mapping: Cloud Serverless answers InfluxQL through the v1 /query endpoint, which needs one. Check the name with list_databases. Writes through /api/v2/write, which write_line_protocol uses, don't create one. Read the same data with query_sql, which needs no mapping. Or create a default DBRP mapping for the bucket with POST /api/v2/dbrps: database '${database}', a retention_policy such as 'autogen' (required), and default: true.`,
+          "influxql_bucket_not_mapped",
+          { status: error.status },
+        );
       }
-      return rows;
-    } catch (error: any) {
-      this.handleQueryError(error);
+      throw error;
     }
   }
 
@@ -755,26 +763,14 @@ export class QueryService {
     return options.params as Record<string, QParamType> | undefined;
   }
 
-  /**
-   * Centralized error handler for query methods
-   */
-  private handleQueryError(error: any): never {
-    throw resolveOperationError(error);
-  }
-
-  /**
-   * Get all measurements/tables in a database
-   * Uses SHOW MEASUREMENTS for cloud-dedicated/clustered (HTTP), information_schema for others
-   */
   async getMeasurements(database: string): Promise<MeasurementInfo[]> {
     this.baseService.validateDataCapabilities();
 
     const connectionInfo = this.baseService.getConnectionInfo();
     switch (connectionInfo.type) {
       case InfluxProductType.CloudDedicated:
-        return this.getMeasurementsCloudDedicated(database);
       case InfluxProductType.Clustered:
-        return this.getMeasurementsClustered(database);
+        return this.getMeasurementsOverV1(database);
       case InfluxProductType.CloudServerless:
         return this.getMeasurementsCloudServerless(database);
       case InfluxProductType.Core:
@@ -787,15 +783,12 @@ export class QueryService {
     }
   }
 
-  /**
-   * Get measurements for cloud-dedicated/clustered (HTTP client with InfluxQL)
-   */
-  private async getMeasurementsCloudDedicated(
+  private async getMeasurementsOverV1(
     database: string,
   ): Promise<MeasurementInfo[]> {
     try {
       const httpClient = this.baseService.getInfluxHttpClient();
-      const response = await httpClient.get("/query", {
+      const response = await queryV1(httpClient, {
         params: {
           db: database,
           q: "SHOW MEASUREMENTS",
@@ -819,41 +812,6 @@ export class QueryService {
     }
   }
 
-  /**
-   * Get measurements for clustered (HTTP client with InfluxQL)
-   */
-  private async getMeasurementsClustered(
-    database: string,
-  ): Promise<MeasurementInfo[]> {
-    try {
-      const httpClient = this.baseService.getInfluxHttpClient();
-      const response = await httpClient.get("/query", {
-        params: {
-          db: database,
-          q: "SHOW MEASUREMENTS",
-        },
-      });
-
-      if (
-        response.results &&
-        response.results[0] &&
-        response.results[0].series
-      ) {
-        const series = response.results[0].series[0];
-        if (series.name === "measurements" && series.values) {
-          return series.values.map((value: any[]) => ({ name: value[0] }));
-        }
-      }
-
-      return [];
-    } catch (error: any) {
-      throw resolveOperationError(error, "metadata_unavailable");
-    }
-  }
-
-  /**
-   * Get measurements for core/enterprise
-   */
   private async getMeasurementsCoreEnterprise(
     database: string,
   ): Promise<MeasurementInfo[]> {
@@ -873,10 +831,6 @@ export class QueryService {
     }
   }
 
-  /**
-   * Get measurements for cloud-serverless
-   * Parses the Cloud Serverless response format with _fields arrays
-   */
   private async getMeasurementsCloudServerless(
     database: string,
   ): Promise<MeasurementInfo[]> {
@@ -889,12 +843,10 @@ export class QueryService {
 
       if (Array.isArray(result)) {
         return result
-          .map((row: any) => {
-            // Cloud Serverless format: { "_fields": { "table_name": ["string", "actual_value"] } }
-            const tableName = row._fields?.table_name?.[1];
-            return { name: tableName };
-          })
-          .filter((item: any) => item.name); // Filter out undefined names
+          .map((row: any) => ({
+            name: row.table_name,
+          }))
+          .filter((item: any) => item.name);
       }
       return [];
     } catch (error: any) {
@@ -902,10 +854,6 @@ export class QueryService {
     }
   }
 
-  /**
-   * Get schema information for a measurement/table
-   * Uses SHOW FIELD KEYS + SHOW TAG KEYS for cloud-dedicated/clustered (HTTP), information_schema for others
-   */
   async getMeasurementSchema(
     measurement: string,
     database: string,
@@ -915,9 +863,8 @@ export class QueryService {
     const connectionInfo = this.baseService.getConnectionInfo();
     switch (connectionInfo.type) {
       case InfluxProductType.CloudDedicated:
-        return this.getMeasurementSchemaCloudDedicated(measurement, database);
       case InfluxProductType.Clustered:
-        return this.getMeasurementSchemaClustered(measurement, database);
+        return this.getMeasurementSchemaOverV1(measurement, database);
       case InfluxProductType.CloudServerless:
         return this.getMeasurementSchemaCloudServerless(measurement, database);
       case InfluxProductType.Core:
@@ -930,24 +877,21 @@ export class QueryService {
     }
   }
 
-  /**
-   * Get measurement schema for cloud-dedicated/clustered (HTTP client with InfluxQL)
-   */
-  private async getMeasurementSchemaCloudDedicated(
+  private async getMeasurementSchemaOverV1(
     measurement: string,
     database: string,
   ): Promise<SchemaInfo> {
     try {
       const httpClient = this.baseService.getInfluxHttpClient();
 
-      const fieldKeysResponse = await httpClient.get("/query", {
+      const fieldKeysResponse = await queryV1(httpClient, {
         params: {
           db: database,
           q: `SHOW FIELD KEYS FROM "${measurement.replace(/"/gu, '""')}"`,
         },
       });
 
-      const tagKeysResponse = await httpClient.get("/query", {
+      const tagKeysResponse = await queryV1(httpClient, {
         params: {
           db: database,
           q: `SHOW TAG KEYS FROM "${measurement.replace(/"/gu, '""')}"`,
@@ -1009,88 +953,6 @@ export class QueryService {
     }
   }
 
-  /**
-   * Get measurement schema for clustered (HTTP client with InfluxQL)
-   */
-  private async getMeasurementSchemaClustered(
-    measurement: string,
-    database: string,
-  ): Promise<SchemaInfo> {
-    try {
-      const httpClient = this.baseService.getInfluxHttpClient();
-
-      const fieldKeysResponse = await httpClient.get("/query", {
-        params: {
-          db: database,
-          q: `SHOW FIELD KEYS FROM "${measurement.replace(/"/gu, '""')}"`,
-        },
-      });
-
-      const tagKeysResponse = await httpClient.get("/query", {
-        params: {
-          db: database,
-          q: `SHOW TAG KEYS FROM "${measurement.replace(/"/gu, '""')}"`,
-        },
-      });
-      const columns: {
-        name: string;
-        type: string;
-        category: "time" | "tag" | "field" | "unknown";
-        categoryConfidence: "high" | "low";
-      }[] = [];
-
-      if (
-        fieldKeysResponse.results &&
-        fieldKeysResponse.results[0] &&
-        fieldKeysResponse.results[0].series
-      ) {
-        const fieldSeries = fieldKeysResponse.results[0].series[0];
-        if (fieldSeries && fieldSeries.values) {
-          fieldSeries.values.forEach((value: any[]) => {
-            columns.push({
-              name: value[0],
-              type: value[1],
-              category: "field",
-              categoryConfidence: "high",
-            });
-          });
-        }
-      }
-
-      if (
-        tagKeysResponse.results &&
-        tagKeysResponse.results[0] &&
-        tagKeysResponse.results[0].series
-      ) {
-        const tagSeries = tagKeysResponse.results[0].series[0];
-        if (tagSeries && tagSeries.values) {
-          tagSeries.values.forEach((value: any[]) => {
-            columns.push({
-              name: value[0],
-              type: "string",
-              category: "tag",
-              categoryConfidence: "high",
-            });
-          });
-        }
-      }
-
-      columns.unshift({
-        name: "time",
-        type: "timestamp",
-        category: "time",
-        categoryConfidence: "high",
-      });
-
-      return { columns };
-    } catch (error: any) {
-      throw resolveOperationError(error, "metadata_unavailable");
-    }
-  }
-
-  /**
-   * Get measurement schema for core/enterprise
-   */
   private async getMeasurementSchemaCoreEnterprise(
     measurement: string,
     database: string,
@@ -1102,71 +964,21 @@ export class QueryService {
       });
 
       if (Array.isArray(result)) {
-        // Observed on Core and Enterprise 3.12.1. These optional sources may
-        // be absent on older servers or denied to a database-scoped credential.
         const columnRows = z
           .array(z.object({ column_name: z.string(), data_type: z.string() }))
           .safeParse(result);
         if (!columnRows.success)
           throw new Error("Column metadata has an unexpected shape");
-        const roles = new Map<string, string>();
-        const metadata: Pick<
-          SchemaInfo,
-          "schema_mode" | "deletion" | "warnings"
-        > = { warnings: [] };
-        if (result.length) {
-          try {
-            const response = await this.executeQuery(
-              "SELECT key, data_type FROM system.influxdb_schema WHERE measurement = $table",
+        const tableHasColumns = result.length > 0;
+        const roles = tableHasColumns
+          ? await this.readServerColumnRolesWhenAvailable(measurement, database)
+          : new Map<string, string>();
+        const metadata = tableHasColumns
+          ? await this.readCatalogMetadataWithCallerCredential(
+              measurement,
               database,
-              { format: "json", params: { table: measurement } },
-            );
-            const parsed = z
-              .array(z.object({ key: z.string(), data_type: z.string() }))
-              .safeParse(response);
-            if (parsed.success) {
-              for (const row of parsed.data) roles.set(row.key, row.data_type);
-            }
-          } catch {
-            // Keep the information_schema columns when role metadata is unavailable.
-          }
-          try {
-            const response = await this.executeQuery(
-              "SELECT t.deleted, d.schema_mode FROM system.tables t JOIN system.databases d ON t.database_name = d.database_name WHERE t.database_name = $db AND t.table_name = $table",
-              "_internal",
-              { format: "json", params: { db: database, table: measurement } },
-            );
-            const parsed = z
-              .array(
-                z.object({
-                  deleted: z.boolean(),
-                  schema_mode: z.enum(["implicit", "explicit"]),
-                }),
-              )
-              .length(1)
-              .safeParse(response);
-            if (parsed.success) {
-              metadata.schema_mode = {
-                value: parsed.data[0].schema_mode,
-                source: "server",
-                catalog: "system.databases",
-              };
-              metadata.deletion = {
-                value: parsed.data[0].deleted,
-                source: "server",
-                catalog: "system.tables",
-              };
-            }
-          } catch {
-            // The same credential must authorize _internal; never substitute an admin token.
-          }
-          if (!metadata.schema_mode)
-            metadata.warnings?.push({
-              code: "catalog_metadata_unavailable",
-              message:
-                "Schema mode and deletion status are unknown because the internal catalog is unavailable to this credential.",
-            });
-        }
+            )
+          : { warnings: [] };
         const fieldTypes = new Set([
           "float",
           "integer",
@@ -1217,10 +1029,90 @@ export class QueryService {
     }
   }
 
-  /**
-   * Get measurement schema for cloud-serverless
-   * Parses the Cloud Serverless response format with _fields arrays
-   */
+  private async readServerColumnRolesWhenAvailable(
+    measurement: string,
+    database: string,
+  ): Promise<Map<string, string>> {
+    const roles = new Map<string, string>();
+    try {
+      const response = await this.executeQuery(
+        "SELECT key, data_type FROM system.influxdb_schema WHERE measurement = $table",
+        database,
+        { format: "json", params: { table: measurement } },
+      );
+      const parsed = z
+        .array(z.object({ key: z.string(), data_type: z.string() }))
+        .safeParse(response);
+      if (parsed.success) {
+        for (const row of parsed.data) roles.set(row.key, row.data_type);
+      }
+    } catch {
+      return roles;
+    }
+    return roles;
+  }
+
+  private async readCatalogMetadataWithCallerCredential(
+    measurement: string,
+    database: string,
+  ): Promise<Pick<SchemaInfo, "schema_mode" | "deletion" | "warnings">> {
+    const catalogRow = await this.readCatalogRowWithCallerCredential(
+      measurement,
+      database,
+    );
+    if (!catalogRow) {
+      return {
+        warnings: [
+          {
+            code: "catalog_metadata_unavailable",
+            message:
+              "Schema mode and deletion status are unknown because the internal catalog is unavailable to this credential.",
+          },
+        ],
+      };
+    }
+    return {
+      warnings: [],
+      schema_mode: {
+        value: catalogRow.schema_mode,
+        source: "server",
+        catalog: "system.databases",
+      },
+      deletion: {
+        value: catalogRow.deleted,
+        source: "server",
+        catalog: "system.tables",
+      },
+    };
+  }
+
+  private async readCatalogRowWithCallerCredential(
+    measurement: string,
+    database: string,
+  ): Promise<
+    { deleted: boolean; schema_mode: "implicit" | "explicit" } | undefined
+  > {
+    try {
+      const response = await this.executeQuery(
+        "SELECT t.deleted, d.schema_mode FROM system.tables t JOIN system.databases d ON t.database_name = d.database_name WHERE t.database_name = $db AND t.table_name = $table",
+        "_internal",
+        { format: "json", params: { db: database, table: measurement } },
+      );
+      const parsed = z
+        .array(
+          z.object({
+            deleted: z.boolean(),
+            schema_mode: z.enum(["implicit", "explicit"]),
+          }),
+        )
+        .length(1)
+        .safeParse(response);
+      return parsed.success ? parsed.data[0] : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   private async getMeasurementSchemaCloudServerless(
     measurement: string,
     database: string,
@@ -1234,8 +1126,8 @@ export class QueryService {
       if (Array.isArray(result)) {
         const columns = result
           .map((row: any): SchemaInfo["columns"][number] => {
-            const columnName = row._fields?.column_name?.[1];
-            const dataType = row._fields?.data_type?.[1];
+            const columnName = row.column_name;
+            const dataType = row.data_type;
 
             let category: "time" | "tag" | "field" | "unknown" = "unknown";
             let categoryConfidence: "high" | "low" = "low";
@@ -1270,11 +1162,46 @@ export class QueryService {
   }
 }
 
+const UNFINISHED_RESPONSE_REASON =
+  "the response ended before the result was complete";
+
+function parseFinishedJsonBody(text: string): { value: unknown } | undefined {
+  try {
+    return { value: JSON.parse(text) };
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * Return the elements of a JSON array that arrived whole, from a body that
- * may stop partway through an element.
+ * A row from the client library's Flight `query()`, made safe for JSON.
+ * Int64 and UInt64 values arrive as `bigint`: they become numbers when
+ * exact, and strings otherwise. The library gives timestamps as epoch
+ * milliseconds, so `time` becomes an ISO 8601 string.
  */
-function completeArrayElements(text: string): any[] {
+function jsonSafeFlightRow(
+  row: Record<string, unknown>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(row).map(([name, value]) => [
+      name,
+      jsonSafeFlightValue(name, value),
+    ]),
+  );
+}
+
+function jsonSafeFlightValue(name: string, value: unknown): unknown {
+  if (typeof value === "bigint") {
+    const asNumber = Number(value);
+    return Number.isSafeInteger(asNumber) ? asNumber : value.toString();
+  }
+  if (name === "time" && typeof value === "number") {
+    return new Date(value).toISOString();
+  }
+  return value;
+}
+
+function wholeElementsOfUnfinishedJsonArray(text: string): any[] {
   let depth = 0;
   let inString = false;
   let escaped = false;

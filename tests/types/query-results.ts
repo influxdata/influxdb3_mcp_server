@@ -75,3 +75,12 @@ accept({
   completeness: "complete",
   truncated: false,
 });
+
+accept({
+  ...shared,
+  success: true,
+  completeness: "capped",
+  truncated: true,
+  cap: 50000,
+  cap_source: "size_bound",
+});

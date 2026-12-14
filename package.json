@@ -1,6 +1,6 @@
 {
   "name": "@influxdata/influxdb3-mcp-server",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "mcpName": "io.github.influxdata/influxdb3-mcp-server",
   "description": "Official InfluxDB 3 MCP server for Model Context Protocol integration",
   "license": "(Apache-2.0 OR MIT)",
@@ -68,13 +68,16 @@
   ],
   "dependencies": {
     "@influxdata/influxdb3-client": "1.4.0",
-    "@modelcontextprotocol/sdk": "1.32.0",
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.4.0",
     "axios": "1.20.0",
     "dotenv": "16.6.1",
+    "jose": "6.2.19",
     "zod": "4.6.6"
   },
   "devDependencies": {
     "@eslint/js": "9.39.4",
+    "@modelcontextprotocol/client": "2.4.0",
     "@types/node": "24.12.0",
     "@typescript-eslint/eslint-plugin": "8.57.2",
     "@typescript-eslint/parser": "8.57.2",

@@ -1,14 +1,4 @@
-/**
- * InfluxDB Help Service
- *
- * Provides help content for InfluxDB operations. Simple in-memory text content
- * that LLMs can easily navigate and extract relevant information from.
- */
-
 export class HelpService {
-  /**
-   * Get InfluxDB help content
-   */
   getHelp(): string {
     return INFLUXDB_HELP_CONTENT;
   }
@@ -23,6 +13,9 @@ unknown until the corresponding call succeeds. A health or ping denial does not
 mean that permitted database reads are unavailable.
 
 Recovery: inspect error.code and error.recovery. Renew invalid credentials;
+influxdb_identity_rejected means InfluxDB refused the token issued for the
+signed-in person: usually it has no user for them, or its OAuth issuer or
+audience doesn't match this server's. Follow error.fix and don't sign in again;
 use describe_table or list_tables for schema reference failures. Retry the same
 call only when retryable is true. Unverified server error signatures retain
 recovery=none. EXPLAIN inspects a SQL plan; EXPLAIN ANALYZE executes the query
@@ -106,9 +99,12 @@ query_sql and query_influxql return rows, warnings, and metadata. Carry these
 into your answer:
 - metadata.completeness: "complete", "capped", or "interrupted". Say when a
   result is capped or interrupted; never present it as the whole data set.
-- metadata.cap and metadata.cap_source when capped: the row bound, and
-  whether it came from the server's bound (raise maxRows or narrow the query)
-  or the query's own LIMIT (raise the LIMIT).
+- metadata.cap and metadata.cap_source when capped: the bound, and where it
+  came from. server_bound: the row bound (raise maxRows or narrow the query).
+  query_limit: the query's own LIMIT (raise the LIMIT). size_bound: the size
+  limit on the returned rows, with cap in characters (raising maxRows does not
+  help; select fewer columns, aggregate, or narrow the time range, then query
+  again). Rows after the cut were dropped, not hidden.
 - metadata.row_count: the rows the answer is based on.
 - warnings: for example limit_added, limit_reached (more rows may exist),
   missing_time_predicate, format_mismatch.
@@ -256,7 +252,8 @@ Connection Issues:
 
 Health Check Notes:
 - Different InfluxDB product types support different endpoints
-- Cloud Dedicated does not have /health endpoint available
+- Cloud Dedicated and InfluxDB 3 Cloud do not have a /health endpoint. A 404 from /health is reported as endpoint_absent, and /ping decides health.
+- /ping reports cluster_uuid when the server sends it, including on a 403, so a run can show which cluster it reached.
 - Different tokens may have not access to certain endpoints
 - If /health or /ping passes, the instance is considered operational. SDK initialization is configured evidence only. A credential denied both checks leaves health unknown.
 

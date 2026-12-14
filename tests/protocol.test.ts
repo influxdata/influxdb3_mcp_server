@@ -1,10 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { createTestClient, TestClient } from "./helpers/mcp-client.js";
 
-// Update this when tools are added or removed.
-// Verified against: src/tools/index.ts createTools() aggregation.
-// Core doesn't support resource tokens, so its operator surface omits
-// list_resource_tokens and create_resource_token.
 const EXPECTED_CORE_TOOL_COUNT = 25;
 
 const EXPECTED_RESOURCE_URIS = [
@@ -47,7 +43,7 @@ describe("MCP protocol compliance", () => {
   });
 
   describe("tools/list", () => {
-    it("returns the expected number of tools", async () => {
+    it("returns the Core operator tool count, which omits the resource token tools Core doesn't support", async () => {
       const result = await testClient.client.listTools();
       expect(result.tools).toHaveLength(EXPECTED_CORE_TOOL_COUNT);
     });
@@ -124,6 +120,9 @@ describe("MCP protocol compliance", () => {
       );
       expect(toolsByName.get("describe_table")).toContain(
         "quoted wildcard or unknown-field selectors",
+      );
+      expect(toolsByName.get("query_sql")).toContain(
+        "On Cloud Dedicated and Cloud Serverless, timestamps have millisecond precision",
       );
     });
 
@@ -207,6 +206,38 @@ describe("MCP protocol compliance", () => {
         expect(names).toHaveLength(9);
       } finally {
         await readonlyClient.close();
+      }
+    });
+
+    it("advertises read-only tools plus write_line_protocol in readwrite profile", async () => {
+      const readwriteClient = await createTestClient({
+        INFLUX_MCP_TOOL_PROFILE: "readwrite",
+      });
+      try {
+        const result = await readwriteClient.client.listTools();
+        const names = result.tools.map((t) => t.name);
+
+        expect(names).toEqual(
+          expect.arrayContaining([
+            "load_database_context",
+            "get_help",
+            "health_check",
+            "list_databases",
+            "query_sql",
+            "query_influxql",
+            "list_tables",
+            "describe_table",
+            "investigate_database",
+            "write_line_protocol",
+          ]),
+        );
+        expect(names).not.toContain("create_database");
+        expect(names).not.toContain("delete_database");
+        expect(names).not.toContain("create_admin_token");
+        expect(names).not.toContain("delete_token");
+        expect(names).toHaveLength(10);
+      } finally {
+        await readwriteClient.close();
       }
     });
   });

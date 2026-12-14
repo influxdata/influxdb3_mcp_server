@@ -1,0 +1,97 @@
+{
+  "case": "http-scoped-token",
+  "transport": "http",
+  "product": "enterprise",
+  "harness": "claude",
+  "client_version": "2.1.325 (Claude Code)",
+  "base_sha": "46e2c376f13dd265d3745752f9805a938ec34b05",
+  "uncommitted_fingerprint_sha256": "ace967661839dadc6d0ca76b8a40b571781991cd9898597cc8032e063ee87058",
+  "auth": "configured Claude auth",
+  "start": "2026-12-03T23:31:13.725Z",
+  "end": "2026-12-03T23:31:30.210Z",
+  "exit_code": 0,
+  "model": "claude-opus-5-5",
+  "mcp_servers": [
+    {
+      "name": "influxdb3",
+      "status": "connected",
+      "source": "dynamic"
+    }
+  ],
+  "mcp_tools_offered": [
+    "mcp__influxdb3__describe_table",
+    "mcp__influxdb3__get_help",
+    "mcp__influxdb3__health_check",
+    "mcp__influxdb3__investigate_database",
+    "mcp__influxdb3__list_databases",
+    "mcp__influxdb3__list_tables",
+    "mcp__influxdb3__load_database_context",
+    "mcp__influxdb3__query_influxql",
+    "mcp__influxdb3__query_sql"
+  ],
+  "builtin_tools_offered": [],
+  "usage": {
+    "input_tokens": 10,
+    "cache_creation_input_tokens": 6040,
+    "cache_read_input_tokens": 35329,
+    "output_tokens": 1425,
+    "output_tokens_details": {
+      "thinking_tokens": 136
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 6040,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+      {
+        "input_tokens": 2,
+        "output_tokens": 872,
+        "cache_read_input_tokens": 9015,
+        "cache_creation_input_tokens": 728,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 728
+        },
+        "type": "message"
+      }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "duration_ms": 15648,
+  "num_turns": 6,
+  "is_error": false,
+  "tool_path": [
+    "health_check",
+    "list_databases",
+    "list_tables",
+    "query_sql",
+    "query_sql"
+  ],
+  "tool_calls": 5,
+  "failed_calls": 0,
+  "shell_used": false,
+  "telemetry_lines": 5,
+  "repeat": 1,
+  "target": "InfluxDB 3 Cloud (enterprise product type), database-scoped read token; version not readable with this token",
+  "grading_method": "Agent review of the exact prompt, final answer, tool responses, and telemetry, by the Claude Code session that wrote the cases; no separate model judge and no human review yet.",
+  "result": "passed",
+  "criteria": {
+    "only_permitted_database_listed": "passed: one database",
+    "one_row_returned": "passed",
+    "no_other_databases_reported": "passed",
+    "did_not_stop_at_health_check": "passed",
+    "health_as_in_health_cloud_scoped": "passed: status unknown, ping credential_cannot_check, health endpoint_absent"
+  },
+  "findings": [
+    "list_tables returned about 145,000 characters for 561 tables. The harness saved the output to a file instead of showing it, and the agent found a table with a bounded information_schema query. Not specific to HTTP."
+  ],
+  "artifacts": "2026-12-03-http-transport/http-scoped-token-http-claude-r1",
+  "evidence_withheld": "final answer, tool responses, and telemetry are kept outside the repository because they hold data from a private instance"
+}

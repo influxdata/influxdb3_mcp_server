@@ -1,10 +1,3 @@
-/**
- * Base InfluxDB Connection Service
- *
- * Handles connection management, health checks, and provides base client access
- * for other specialized services
- */
-
 import { InfluxDBClient } from "@influxdata/influxdb3-client";
 import { InfluxConfig, McpServerConfig } from "../config.js";
 import { HttpClientService } from "./http-client.service.js";
@@ -19,6 +12,15 @@ export interface ConnectionInfo {
   type?: string;
 }
 
+export type ProbeOutcome = "ok" | "unreachable" | "credential_cannot_check";
+export type HealthOutcome = ProbeOutcome | "endpoint_absent";
+
+function failedProbeOutcome(status: number): ProbeOutcome {
+  return status === 401 || status === 403
+    ? "credential_cannot_check"
+    : "unreachable";
+}
+
 export class BaseConnectionService {
   private client: InfluxDBClient | null = null;
   private config: McpServerConfig;
@@ -30,9 +32,6 @@ export class BaseConnectionService {
     this.initializeClient();
   }
 
-  /**
-   * Get the correct host for query/write operations (data plane)
-   */
   private getDataHost(): string | undefined {
     const influx = this.config.influx;
     if (influx.type === InfluxProductType.CloudDedicated && influx.cluster_id) {
@@ -44,9 +43,6 @@ export class BaseConnectionService {
     return influx.url;
   }
 
-  /**
-   * Get the correct host for management operations (control plane)
-   */
   private getManagementHost(): string | undefined {
     const influx = this.config.influx;
     if (influx.type === InfluxProductType.CloudDedicated) {
@@ -58,13 +54,10 @@ export class BaseConnectionService {
     return influx.url;
   }
 
-  /**
-   * Initialize InfluxDB client
-   */
   private initializeClient(): void {
     try {
       const influxConfig = this.config.influx;
-      if (this.isValidConfig(influxConfig)) {
+      if (this.hasDataClientConfig(influxConfig)) {
         const clientConfig: any = {
           host: this.getDataHost(),
           token: influxConfig.token,
@@ -84,10 +77,7 @@ export class BaseConnectionService {
     }
     return `Bearer ${token}`;
   }
-  /**
-   * Check if configuration is valid for data operations (requires data client)
-   */
-  private isValidConfig(config: InfluxConfig): boolean {
+  private hasDataClientConfig(config: InfluxConfig): boolean {
     if (config.type === InfluxProductType.CloudDedicated) {
       return !!(config.cluster_id && config.token);
     }
@@ -97,16 +87,10 @@ export class BaseConnectionService {
     return !!(config.url && config.token);
   }
 
-  /**
-   * Check if we have data capabilities (query/write operations)
-   */
   hasDataCapabilities(): boolean {
-    return this.isValidConfig(this.config.influx);
+    return this.hasDataClientConfig(this.config.influx);
   }
 
-  /**
-   * Check if we have management capabilities
-   */
   hasManagementCapabilities(): boolean {
     const config = this.config.influx;
     if (config.type === InfluxProductType.CloudDedicated) {
@@ -125,10 +109,6 @@ export class BaseConnectionService {
     return !!(config.url && config.token);
   }
 
-  /**
-   * Validate that we can perform data operations (query/write)
-   * Throws an error if we don't have the necessary configuration
-   */
   validateDataCapabilities(): void {
     if (!this.hasDataCapabilities()) {
       const config = this.config.influx;
@@ -169,10 +149,6 @@ export class BaseConnectionService {
     }
   }
 
-  /**
-   * Validate that we can perform management operations
-   * Throws an error if we don't have the necessary configuration
-   */
   validateManagementCapabilities(): void {
     if (!this.hasManagementCapabilities()) {
       const config = this.config.influx;
@@ -213,9 +189,6 @@ export class BaseConnectionService {
     }
   }
 
-  /**
-   * Validate operation is supported for current product type
-   */
   validateOperationSupport(
     operation: string,
     supportedTypes: InfluxProductType[],
@@ -260,16 +233,10 @@ export class BaseConnectionService {
     }
   }
 
-  /**
-   * Get the main client instance
-   */
   getClient(): InfluxDBClient | null {
     return this.client;
   }
 
-  /**
-   * Get connection information
-   */
   getConnectionInfo(): ConnectionInfo {
     const influxConfig = this.config.influx;
     return {
@@ -280,14 +247,12 @@ export class BaseConnectionService {
     };
   }
 
-  /**
-   * Ping InfluxDB instance (returns version and build info if available)
-   */
   async ping(): Promise<{
     ok: boolean;
-    outcome?: "ok" | "unreachable" | "credential_cannot_check";
+    outcome?: ProbeOutcome;
     version?: string;
     build?: string;
+    cluster_uuid?: string;
     message?: string;
   }> {
     const url = this.getDataHost();
@@ -300,6 +265,8 @@ export class BaseConnectionService {
           Authorization: this.createAuthHeader(),
         },
       });
+      const clusterUuid = response.headers.get("cluster-uuid") || undefined;
+      const clusterIdentity = clusterUuid ? { cluster_uuid: clusterUuid } : {};
       if (response.ok) {
         const version = response.headers.get("x-influxdb-version") || undefined;
         let build = response.headers.get("x-influxdb-build") || undefined;
@@ -308,16 +275,14 @@ export class BaseConnectionService {
             build = "Other";
           }
         }
-        return { ok: true, version, build };
+        return { ok: true, version, build, ...clusterIdentity };
       } else {
         return {
           ok: false,
-          outcome:
-            response.status === 401 || response.status === 403
-              ? "credential_cannot_check"
-              : "unreachable",
+          ...clusterIdentity,
+          outcome: failedProbeOutcome(response.status),
           message:
-            response.status === 401 || response.status === 403
+            failedProbeOutcome(response.status) === "credential_cannot_check"
               ? "This credential cannot check ping; permitted database reads may still work."
               : `Ping failed with status ${response.status}`,
         };
@@ -330,13 +295,10 @@ export class BaseConnectionService {
     }
   }
 
-  /**
-   * Get health status
-   */
   async getHealthStatus(): Promise<{
     status: string;
     checks?: any[];
-    outcome?: "ok" | "unreachable" | "credential_cannot_check";
+    outcome?: HealthOutcome;
   }> {
     const url = this.getDataHost();
     if (!url || !this.client) {
@@ -366,16 +328,13 @@ export class BaseConnectionService {
         } catch {
           return { status: "pass" };
         }
+      } else if (response.status === 404) {
+        return { status: "unknown", outcome: "endpoint_absent" };
       } else {
+        const outcome = failedProbeOutcome(response.status);
         return {
-          status:
-            response.status === 401 || response.status === 403
-              ? "unknown"
-              : "fail",
-          outcome:
-            response.status === 401 || response.status === 403
-              ? "credential_cannot_check"
-              : "unreachable",
+          status: outcome === "credential_cannot_check" ? "unknown" : "fail",
+          outcome,
         };
       }
     } catch (_error) {
@@ -383,10 +342,6 @@ export class BaseConnectionService {
     }
   }
 
-  /**
-   * Get pre-configured HTTP client for InfluxDB API calls
-   * For cloud-dedicated, use data host for query/write, management host for admin
-   */
   getInfluxHttpClient(forManagement = false): HttpClientService {
     const influxConfig = this.config.influx;
     const host =
@@ -406,9 +361,6 @@ export class BaseConnectionService {
     return HttpClientService.createInfluxClient(host, token, influxConfig.type);
   }
 
-  /**
-   * Get configuration
-   */
   getConfig(): McpServerConfig {
     return this.config;
   }

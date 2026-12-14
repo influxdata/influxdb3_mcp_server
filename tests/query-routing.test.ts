@@ -55,14 +55,14 @@ describe("query routing options", () => {
     ["cloud-serverless", InfluxProductType.CloudServerless],
   ])("%s forwards params to the Flight client", async (_name, type) => {
     const base = stubBaseService(type);
-    const client = { queryPoints: vi.fn().mockReturnValue(emptyAsyncResult()) };
+    const client = { query: vi.fn().mockReturnValue(emptyAsyncResult()) };
     vi.mocked(base.getClient).mockReturnValue(client as any);
 
     await new QueryService(base).executeQuery(QUERY, DATABASE, {
       params: PARAMS,
     });
 
-    expect(client.queryPoints).toHaveBeenCalledWith(QUERY, DATABASE, {
+    expect(client.query).toHaveBeenCalledWith(QUERY, DATABASE, {
       type: "sql",
       params: PARAMS,
     });
@@ -74,7 +74,7 @@ describe("query routing options", () => {
   ])("%s rejects per-query timeout explicitly", async (_name, type) => {
     const base = stubBaseService(type);
     vi.mocked(base.getClient).mockReturnValue({
-      queryPoints: vi.fn().mockReturnValue(emptyAsyncResult()),
+      query: vi.fn().mockReturnValue(emptyAsyncResult()),
     } as any);
 
     await expect(
@@ -120,18 +120,16 @@ describe("query routing options", () => {
     );
   });
 
-  // These products use the v1-compatible HTTP API for InfluxQL, including
-  // Serverless, whose SQL queries use Flight instead.
   it.each([
     ["cloud-dedicated", InfluxProductType.CloudDedicated],
     ["cloud-serverless", InfluxProductType.CloudServerless],
     ["clustered", InfluxProductType.Clustered],
   ])(
-    "%s routes InfluxQL to the v1 API with params and timeout",
+    "%s routes InfluxQL to the v1-compatible HTTP API with params and timeout, even where SQL uses Flight",
     async (_name, type) => {
       const base = stubBaseService(type);
-      const response = { results: [{ statement_id: 0 }] };
-      const httpClient = { get: vi.fn().mockResolvedValue(response) };
+      const emptyResult = { results: [{ statement_id: 0 }] };
+      const httpClient = { get: vi.fn().mockResolvedValue(emptyResult) };
       vi.mocked(base.getInfluxHttpClient).mockReturnValue(httpClient as any);
 
       await expect(
@@ -139,7 +137,7 @@ describe("query routing options", () => {
           params: PARAMS,
           timeoutMs: TIMEOUT_MS,
         }),
-      ).resolves.toEqual(response);
+      ).resolves.toEqual([]);
 
       expect(httpClient.get).toHaveBeenCalledWith("/query", {
         params: { db: DATABASE, q: QUERY, params: PARAMS },

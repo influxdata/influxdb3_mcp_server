@@ -1,17 +1,22 @@
 #!/usr/bin/env node
 
-/**
- * Standalone InfluxDB 3 MCP Server
- *
- * Main entry point for the MCP server that provides InfluxDB integration
- * for Claude Desktop and other MCP clients.
- */
-
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { createServer } from "./server/index.js";
+import { startHttpServer } from "./http-server.js";
 
 async function main() {
   try {
+    const transportMode = process.env.MCP_TRANSPORT || "stdio";
+    if (transportMode === "http") {
+      await startHttpServer();
+      return;
+    }
+    if (transportMode !== "stdio") {
+      throw new Error(
+        `MCP_TRANSPORT must be "stdio" or "http" (got "${transportMode}")`,
+      );
+    }
+
     const server = createServer();
     const transport = new StdioServerTransport();
     await server.connect(transport);

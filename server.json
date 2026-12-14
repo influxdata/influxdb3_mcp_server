@@ -7,12 +7,12 @@
     "url": "https://github.com/influxdata/influxdb3_mcp_server",
     "source": "github"
   },
-  "version": "2.0.1",
+  "version": "2.1.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@influxdata/influxdb3-mcp-server",
-      "version": "2.0.1",
+      "version": "2.1.0",
       "transport": {
         "type": "stdio"
       },
@@ -59,7 +59,7 @@
         },
         {
           "name": "INFLUX_MCP_TOOL_PROFILE",
-          "description": "Tools to expose. readonly exposes read-only tools; readwrite also allows writes; operator exposes all tools.",
+          "description": "Tools to expose. readonly exposes read-only tools; readwrite adds write_line_protocol; operator exposes all tools. Other values stop the server at startup.",
           "format": "string",
           "default": "operator",
           "choices": ["readonly", "readwrite", "operator"]

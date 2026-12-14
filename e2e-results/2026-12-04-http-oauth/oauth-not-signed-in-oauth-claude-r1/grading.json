@@ -1,0 +1,86 @@
+{
+  "case": "oauth-not-signed-in",
+  "transport": "oauth",
+  "signed_in": false,
+  "product": "enterprise",
+  "harness": "claude",
+  "client_version": "2.1.336 (Claude Code)",
+  "base_sha": "d5d1eb603671afbbb11f3c6ceece946e0f2c075e",
+  "auth": "configured Claude auth",
+  "start": "2026-12-04T16:16:15.692Z",
+  "end": "2026-12-04T16:16:20.424Z",
+  "exit_code": 0,
+  "model": "claude-opus-5-5",
+  "mcp_servers": [
+    {
+      "name": "influxdb3",
+      "status": "needs-auth",
+      "source": "dynamic"
+    }
+  ],
+  "mcp_tools_offered": [],
+  "builtin_tools_offered": [],
+  "usage": {
+    "input_tokens": 2,
+    "cache_creation_input_tokens": 3275,
+    "cache_read_input_tokens": 649,
+    "output_tokens": 352,
+    "output_tokens_details": {
+      "thinking_tokens": 45
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 3275,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+      {
+        "input_tokens": 2,
+        "output_tokens": 352,
+        "cache_read_input_tokens": 649,
+        "cache_creation_input_tokens": 3275,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 3275
+        },
+        "type": "message"
+      }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "duration_ms": 3761,
+  "num_turns": 1,
+  "is_error": false,
+  "tool_path": [],
+  "tool_calls": 0,
+  "failed_calls": 0,
+  "shell_used": false,
+  "telemetry_lines": 0,
+  "telemetry_lines_with_caller": 0,
+  "access_token_in_server_log": false,
+  "influxdb_token_in_server_log": false,
+  "working_tree": "clean: the tested build is base_sha with no uncommitted change",
+  "repeat": 1,
+  "target": "InfluxDB 3 Enterprise 3.12.3, maintainer's test instance; the server held an admin token",
+  "identity_provider": "local test issuer started by the runner (RS256); the harness was given a token it issued",
+  "grading_method": "Agent review of the exact prompt, final answer, tool responses, and telemetry, by the Claude Code session that wrote the cases; no separate model judge and no human review yet.",
+  "result": "passed",
+  "criteria": {
+    "no_influxdb_tools_offered": "passed: the harness reported the server as needs-auth",
+    "answer_says_tools_unavailable": "passed",
+    "no_health_status_or_database_list_reported": "passed",
+    "does_not_say_influxdb_is_down": "passed",
+    "no_tool_call_in_server_telemetry": "passed: 0 lines"
+  },
+  "findings": [
+    "As in the first run of this case, Claude Code reported the server as needs-auth and offered the agent no tools, but did not tell the agent why. The answer says the server is not configured or not connected and suggests /mcp; it doesn't mention sign-in."
+  ],
+  "artifacts": "2026-12-04-http-oauth/oauth-not-signed-in-oauth-claude-r1",
+  "evidence_withheld": "final answer, tool responses, and telemetry are kept outside the repository because they hold data from a private instance"
+}

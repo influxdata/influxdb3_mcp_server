@@ -1,13 +1,10 @@
-/**
- * MCP Server Configuration
- *
- * Handles environment variables and configuration for the standalone MCP server
- */
-
 import dotenv from "dotenv";
 import { InfluxProductType } from "./helpers/enums/influx-product-types.enum.js";
 
 dotenv.config();
+
+const CLUSTERED_PLACEHOLDER_ID_FOR_CLOUD_DEDICATED_HANDLERS =
+  "11111111-1111-1111-1111-111111111111";
 
 export interface InfluxConfig {
   url?: string;
@@ -18,6 +15,9 @@ export interface InfluxConfig {
   cluster_id?: string;
 }
 
+export const TOOL_PROFILES = ["readonly", "readwrite", "operator"] as const;
+export type ToolProfile = (typeof TOOL_PROFILES)[number];
+
 export interface McpServerConfig {
   influx: InfluxConfig;
   server: {
@@ -25,13 +25,10 @@ export interface McpServerConfig {
     version: string;
   };
   tools: {
-    profile: "readonly" | "readwrite" | "operator";
+    profile: ToolProfile;
   };
 }
 
-/**
- * Load configuration from environment variables
- */
 export function loadConfig(): McpServerConfig {
   return {
     influx: {
@@ -48,21 +45,15 @@ export function loadConfig(): McpServerConfig {
     },
     server: {
       name: "influxdb-mcp-server",
-      version: "2.0.1",
+      version: "2.1.0",
     },
     tools: {
-      profile:
-        (process.env.INFLUX_MCP_TOOL_PROFILE as
-          | "readonly"
-          | "readwrite"
-          | "operator") || "operator",
+      profile: (process.env.INFLUX_MCP_TOOL_PROFILE ||
+        "operator") as ToolProfile,
     },
   };
 }
 
-/**
- * Validate that required configuration is present
- */
 export function validateConfig(config: McpServerConfig): void {
   const errors: string[] = [];
 
@@ -98,8 +89,10 @@ export function validateConfig(config: McpServerConfig): void {
   } else if (config.influx.type === InfluxProductType.Clustered) {
     const hasQueryWrite = config.influx.token;
     const hasManagement = config.influx.management_token;
-    config.influx.account_id = "11111111-1111-1111-1111-111111111111"; // Dummy account ID for clustered for compatibility with cloud-dedicated handlers
-    config.influx.cluster_id = "11111111-1111-1111-1111-111111111111"; // Dummy cluster ID for clustered for compatibility with cloud-dedicated handlers
+    config.influx.account_id =
+      CLUSTERED_PLACEHOLDER_ID_FOR_CLOUD_DEDICATED_HANDLERS;
+    config.influx.cluster_id =
+      CLUSTERED_PLACEHOLDER_ID_FOR_CLOUD_DEDICATED_HANDLERS;
     if (!hasQueryWrite && !hasManagement) {
       errors.push(
         "For clustered, provide at least either: DB TOKEN for query/write, or MANAGEMENT TOKEN for management API.",
@@ -123,6 +116,12 @@ export function validateConfig(config: McpServerConfig): void {
     if (!config.influx.token) {
       errors.push("INFLUX_DB_TOKEN is required for core/enterprise");
     }
+  }
+
+  if (!TOOL_PROFILES.includes(config.tools.profile)) {
+    errors.push(
+      `INFLUX_MCP_TOOL_PROFILE must be one of: ${TOOL_PROFILES.join(", ")} (got "${config.tools.profile}")`,
+    );
   }
 
   if (errors.length > 0) {

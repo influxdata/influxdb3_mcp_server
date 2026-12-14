@@ -1,28 +1,19 @@
-/**
- * MCP Server Factory
- *
- * Creates and configures the MCP server with all capabilities
- */
+import { Server } from "@modelcontextprotocol/server";
+import type {
+  CallToolResult,
+  GetPromptResult,
+  ListToolsResult,
+} from "@modelcontextprotocol/server";
 
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import {
-  CallToolRequestSchema,
-  ListToolsRequestSchema,
-  ListResourcesRequestSchema,
-  ReadResourceRequestSchema,
-  ListPromptsRequestSchema,
-  GetPromptRequestSchema,
-  PingRequestSchema,
-} from "@modelcontextprotocol/sdk/types.js";
-
-import { loadConfig, validateConfig } from "../config.js";
+import { loadConfig, McpServerConfig, validateConfig } from "../config.js";
 import { InfluxDBMasterService } from "../services/influxdb-master.service.js";
-import { createTools } from "../tools/index.js";
+import { createTools, McpTool } from "../tools/index.js";
 import { createResources } from "../resources/index.js";
 import { createPrompts } from "../prompts/index.js";
 import { createRequestId, logToolCall } from "../services/telemetry.service.js";
 import { errorResponse } from "../tools/response.js";
 import { OperationError } from "../services/error-resolution.service.js";
+import type { ZodError } from "zod";
 
 function parseToolPayload(result: {
   content: Array<{ type: string; text: string }>;
@@ -45,10 +36,11 @@ function logMcpToolResult(
   startedAt: number,
   result: {
     content: Array<{ type: string; text: string }>;
+    structuredContent?: Record<string, unknown>;
     isError?: boolean;
   },
 ): void {
-  const payload = parseToolPayload(result);
+  const payload = result.structuredContent ?? parseToolPayload(result);
   const metadata = payload?.metadata || {};
   const success = !result.isError && payload?.ok !== false;
 
@@ -67,11 +59,31 @@ function logMcpToolResult(
   });
 }
 
-/**
- * Create and configure the MCP server
- */
+function acceptedArgumentNames(tool: McpTool): Set<string> {
+  return new Set([
+    ...Object.keys(tool.inputSchema.properties || {}),
+    ...(tool.refusedLegacyArguments ?? []),
+  ]);
+}
+
+function describeIssuesWithoutSubmittedValues(
+  issues: ZodError["issues"],
+): string {
+  return issues
+    .map((issue) => `${issue.path.join(".") || "arguments"}: ${issue.message}`)
+    .join("; ");
+}
+
 export function createServer(): Server {
-  const config = loadConfig();
+  const { server, summary } = createServerWithConfig(loadConfig());
+  console.warn(`[MCP] Server initialized with ${summary}`);
+  return server;
+}
+
+export function createServerWithConfig(config: McpServerConfig): {
+  server: Server;
+  summary: string;
+} {
   validateConfig(config);
 
   const influxService = new InfluxDBMasterService(config);
@@ -94,17 +106,24 @@ export function createServer(): Server {
     },
   );
 
-  server.setRequestHandler(ListToolsRequestSchema, async () => {
+  server.onclose = () => {
+    const client = influxService.getClient();
+    if (client) {
+      void client.close().catch(() => {});
+    }
+  };
+
+  server.setRequestHandler("tools/list", async () => {
     return {
       tools: tools.map((tool) => ({
         name: tool.name,
         description: tool.description,
         inputSchema: tool.inputSchema,
-      })),
+      })) as ListToolsResult["tools"],
     };
   });
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler("tools/call", async (request) => {
     const { name, arguments: args } = request.params;
     const tool = tools.find((t) => t.name === name);
     const requestId = createRequestId();
@@ -123,11 +142,7 @@ export function createServer(): Server {
     }
 
     try {
-      // Match additionalProperties:false even for legacy Zod objects that strip
-      // unknown keys. includeCardinality is a recognized, explicitly refused
-      // legacy investigation option, not an advertised working capability.
-      const allowed = new Set(Object.keys(tool.inputSchema.properties || {}));
-      if (name === "investigate_database") allowed.add("includeCardinality");
+      const allowed = acceptedArgumentNames(tool);
       const unexpected = Object.keys(args || {}).filter(
         (key) => !allowed.has(key),
       );
@@ -142,13 +157,9 @@ export function createServer(): Server {
       }
       const parsed = tool.zodSchema.safeParse(args || {});
       if (!parsed.success) {
-        // Describe fields and constraints; never echo submitted values.
-        const issues = parsed.error.issues
-          .map(
-            (issue) =>
-              `${issue.path.join(".") || "arguments"}: ${issue.message}`,
-          )
-          .join("; ");
+        const issues = describeIssuesWithoutSubmittedValues(
+          parsed.error.issues,
+        );
         throw new OperationError(
           `Invalid arguments: ${issues}. Expected fields: ${[...allowed].join(", ") || "none"}.`,
           "invalid_arguments",
@@ -157,15 +168,15 @@ export function createServer(): Server {
       const validatedArgs = parsed.data;
       const result = await tool.handler(validatedArgs);
       logMcpToolResult(name, requestId, startedAt, result);
-      return result;
+      return result as CallToolResult;
     } catch (error) {
       const result = errorResponse(error, "tool_exception");
       logMcpToolResult(name, requestId, startedAt, result);
-      return result;
+      return result as CallToolResult;
     }
   });
 
-  server.setRequestHandler(ListResourcesRequestSchema, async () => {
+  server.setRequestHandler("resources/list", async () => {
     return {
       resources: resources.map((resource) => ({
         name: resource.name,
@@ -176,7 +187,7 @@ export function createServer(): Server {
     };
   });
 
-  server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+  server.setRequestHandler("resources/read", async (request) => {
     const { uri } = request.params;
     const resource = resources.find((r) => r.uri === uri);
 
@@ -187,7 +198,7 @@ export function createServer(): Server {
     return await resource.handler();
   });
 
-  server.setRequestHandler(ListPromptsRequestSchema, async () => {
+  server.setRequestHandler("prompts/list", async () => {
     return {
       prompts: prompts.map((prompt) => ({
         name: prompt.name,
@@ -197,7 +208,7 @@ export function createServer(): Server {
     };
   });
 
-  server.setRequestHandler(GetPromptRequestSchema, async (request) => {
+  server.setRequestHandler("prompts/get", async (request) => {
     const { name, arguments: args } = request.params;
     const prompt = prompts.find((p) => p.name === name);
 
@@ -205,16 +216,15 @@ export function createServer(): Server {
       throw new Error(`Unknown prompt: ${name}`);
     }
 
-    return await prompt.handler(args);
+    return (await prompt.handler(args)) as GetPromptResult;
   });
 
-  server.setRequestHandler(PingRequestSchema, async () => {
+  server.setRequestHandler("ping", async () => {
     return {};
   });
 
-  console.warn(
-    `[MCP] Server initialized with ${tools.length} tools, ${resources.length} resources, ${prompts.length} prompts`,
-  );
-
-  return server;
+  return {
+    server,
+    summary: `${tools.length} tools, ${resources.length} resources, ${prompts.length} prompts`,
+  };
 }

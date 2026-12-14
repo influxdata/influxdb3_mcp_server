@@ -1,9 +1,228 @@
 # Changelog
 
-All notable changes to the official InfluxDB 3 MCP Server will be documented in this file.
+This changelog records all notable changes to the official InfluxDB 3 MCP Server.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- `query_sql` and `query_influxql` limit the size of the rows they return, in
+  addition to `maxRows`. `INFLUX_MCP_QUERY_MAX_CHARS` sets the limit in
+  characters of the serialized rows (default `50000`, `0` turns it off). The
+  server drops whole rows from the end, never part of a row. The result then
+  reports `metadata.completeness: "capped"` with the new
+  `metadata.cap_source: "size_bound"`, `metadata.cap` set to the character
+  limit, and a `result_size_limit` warning. When the first row alone is over
+  the limit, `rows` is empty and `access_outcome` is `data`. Clients that
+  switch on `cap_source` must accept the new value.
+- Optional result size cap for the deprecated `execute_query`. It is off by
+  default, and `execute_query` returns exactly what it did before.
+  `INFLUX_MCP_EXECUTE_QUERY_MAX_ROWS` and `INFLUX_MCP_EXECUTE_QUERY_MAX_CHARS`
+  turn it on. A cut result starts with a `RESULT TRUNCATED` notice.
+
+- Per-user InfluxDB access in the HTTP transport's `oauth` mode, for InfluxDB
+  3 Enterprise with OAuth user authentication. When
+  `MCP_OAUTH_INFLUXDB_AUDIENCE` is set, the server exchanges each caller's
+  verified access token at the identity provider for one issued for InfluxDB
+  and for the same person (RFC 8693 token exchange), and reaches InfluxDB
+  with that token, so each person's Enterprise role applies. It needs
+  `MCP_OAUTH_CLIENT_ID` and `MCP_OAUTH_CLIENT_SECRET`, and takes optional
+  `MCP_OAUTH_INFLUXDB_SCOPES`. The server ignores `INFLUX_DB_TOKEN` in this
+  configuration and never falls back to a shared token: a failed exchange
+  refuses the request with `503`, `401`, or `403`. Exchanged tokens are kept
+  in memory until shortly before they expire. Without
+  `MCP_OAUTH_INFLUXDB_AUDIENCE`, `oauth` mode behaves as before. See
+  "Per-user InfluxDB access" in the README.
+- With per-user InfluxDB access, InfluxDB's refusals name the person's own
+  InfluxDB user. A `401` is `influxdb_identity_rejected` with
+  `recovery: "none"`, not `credential_invalid`: InfluxDB has no user with the
+  person's OAuth ID, or its issuer or audience doesn't match the server's.
+  A `403` keeps `not_found_or_denied`, and `error.fix` says that InfluxDB
+  checked the person's roles. Tests answer from responses recorded from
+  InfluxDB 3 Enterprise 3.12.3 (`tests/fixtures/oauth-roles-3.12.3.json`).
+- OAuth sign-in for the HTTP transport: `MCP_HTTP_AUTH_MODE=oauth`. The
+  server acts as an OAuth resource server, as the MCP authorization
+  specification describes. Clients sign in with your identity provider, named
+  by `MCP_OAUTH_ISSUER`, and the server accepts only signed JWT access tokens
+  that the provider issued for `MCP_OAUTH_RESOURCE_URL`. It checks signature,
+  issuer, expiry, audience, and any `MCP_OAUTH_REQUIRED_SCOPES` on every
+  request, and serves the protected resource metadata that tells clients
+  where to sign in. A client's token is never sent to InfluxDB: the server
+  uses the InfluxDB token in its own environment, so every signed-in person
+  has that token's permissions. Tool-call telemetry records `caller_sub`
+  when the token includes a subject and sets `caller_client_id` to
+  `unknown` when the token has no recognized client ID claim. See "OAuth
+  sign-in" in the README.
+- Runtime dependency `jose` 6.2.19, which verifies token signatures.
+- `examples/oauth-local`: try `oauth` mode on your own machine with a local
+  test issuer instead of an identity provider account. The README's Auth0
+  steps now include the same setup with the Auth0 CLI.
+- `scripts/e2e/run-http-case.mjs` runs one HTTP transport or OAuth agent
+  eval case through Claude Code and records it, and
+  `scripts/e2e/replay-query.mjs` compares one query over stdio and HTTP. See
+  "Scripted HTTP and OAuth runs" in `AGENT_E2E_TESTS.md`.
+- Experimental Streamable HTTP transport, selected with `MCP_TRANSPORT=http`,
+  so that MCP clients on other machines can connect to one shared server at
+  `/mcp`. The server keeps no session and serves each request on its own. It
+  serves clients of the MCP `2026-07-28` revision and of earlier revisions.
+  `MCP_HTTP_AUTH_MODE` is required. In the `influxdb-token-passthrough` mode
+  each client sends its own InfluxDB token as a
+  bearer token, and the server keeps no InfluxDB credential and ignores tokens
+  in its environment. This mode doesn't follow the MCP authorization
+  specification, and is for trusted networks such as air-gapped sites. The
+  tool profile defaults to `readonly` in HTTP mode. The server refuses to
+  start if tokens would travel unencrypted to another machine, unless
+  `MCP_HTTP_ALLOW_PLAINTEXT_LISTENER` or `MCP_HTTP_ALLOW_PLAINTEXT_INFLUXDB`
+  allows it. The stdio transport is unchanged and remains the default. See
+  "Optional HTTP transport" in the README.
+- Runtime dependency `@modelcontextprotocol/node` 2.1.2, which connects the
+  MCP SDK's HTTP handler to Node's HTTP server.
+
+### Changed
+
+- The MCP SDK moved from `@modelcontextprotocol/sdk` 1.32.0 to its 2.x
+  packages: `@modelcontextprotocol/server` 2.4.0 at runtime, and
+  `@modelcontextprotocol/client` 2.4.0 for tests and the smoke script.
+  The server still speaks MCP protocol versions up to `2025-11-25` over
+  stdio. Tools, resources, prompts, and their responses are unchanged.
+- A `tools/call` request with no tool `name` now gets JSON-RPC error
+  `-32602` (invalid params) instead of `-32603` (internal error).
+
+## [2.1.0]
+
+### Added
+
+- When `write_line_protocol` fails, `structuredContent` uses the same error
+  envelope as the query tools.
+  It includes `ok: false`, `error.code`, `error.recovery`,
+  `error.retryable`, `error.fix`, and `error.status`.
+  When the server sends `Retry-After`, the envelope includes `error.retry_after_ms`.
+  The first text block keeps its `Error: <message>` format, followed by a
+  line that says what to do next. A second text block holds the envelope as
+  JSON, for clients that don't pass `structuredContent` to the model.
+- When a write rejects specific lines, the envelope includes a `write` object.
+  Its `rejected_lines` field lists line numbers and errors for up to 100 lines.
+  Its `stored` field reports whether the server wrote the other lines
+  (`some`), wrote nothing (`none`), or gave too little information to tell
+  (`unknown`).
+- Cloud Dedicated and Cloud Serverless partial writes get the same `write`
+  object. Both products store the valid lines of an `/api/v2/write` batch
+  and return a `400` with `influxdata-partial-write: true`, naming each
+  rejected line in the message. That `400` is now `write_lines_rejected`
+  with `stored: "some"`, so an agent resends only the rejected lines instead
+  of the whole batch. When the message names no `line N:`, `stored` is
+  `unknown`, because the rejected lines can't be told apart from the stored ones.
+- The `acceptPartial` and `noSync` descriptions of `write_line_protocol` say
+  that only Core and Enterprise use them.
+- Write failures return the following error codes.
+  - `write_lines_rejected`
+  - `write_schema_not_declared` for Enterprise explicit schema mode.
+  - `write_node_not_ingest` for a node without ingest mode.
+  - `write_unavailable` for HTTP 429 or 503. The server refused the write, so you can retry it.
+  - `write_connection_refused` when the connection fails with a refusal. The server stored nothing, so you can retry the write.
+  - `write_outcome_unknown` for a connection that closes or resets before a reply, a client timeout, or HTTP 504.
+    The server might have stored the write.
+    Retry only when every line has a timestamp.
+    The server assigns its own time to each line without a timestamp, so resending a stored write adds a second point.
+    For batches with missing timestamps, the recovery is `none`.
+  - `write_too_large` for HTTP 413.
+  - `write_failed`
+
+  As with query errors, HTTP 401 returns `credential_invalid` and HTTP 403 returns `not_found_or_denied`.
+
+- `health_check` and the status resource report `ping.cluster_uuid` when the
+  server sends a `cluster-uuid` header, including on a 403 from a
+  database-scoped token. It shows which cluster a run reached.
+
+### Changed
+
+- `INFLUX_MCP_TOOL_PROFILE=readwrite` now advertises the `readonly` tools plus
+  `write_line_protocol`. Previously it exposed every operator tool, including
+  database and token administration.
+- The server refuses to start when `INFLUX_MCP_TOOL_PROFILE` is not
+  `readonly`, `readwrite`, or `operator`. Previously any other value fell back
+  to the full operator tool set. The bundled Codex development profile used
+  `default` and now sets `operator`.
+- Query and write errors share one set of status labels. A write `403` reads
+  `Access denied or not found:`, like a query `403`, matching its
+  `not_found_or_denied` code. A write `429` or `503` drops ", retry the
+  write" from the label; `error.fix` says when to resend. A query `413`,
+  `429`, `503`, or `504` is labelled by status instead of `Query failed:`.
+
+### Fixed
+
+- InfluxQL on Cloud Dedicated, Cloud Serverless, and Clustered reported a
+  failed statement as success. The v1 `/query` endpoint returns a statement
+  error with HTTP 200, in `results[].error`. `query_influxql` returned that
+  body as one row, and schema discovery returned an empty list. Both now
+  fail with the server's error.
+- On Cloud Serverless, an InfluxQL `database not found` error returns
+  `influxql_bucket_not_mapped`.
+  Either the bucket doesn't exist or it lacks a database and retention
+  policy (DBRP) mapping.
+  The `/query` endpoint requires a mapping.
+  The `/api/v2/write` endpoint that `write_line_protocol` uses doesn't
+  create one.
+  The error suggests checking the bucket name with `list_databases` or
+  using `query_sql`, which requires no mapping.
+  It also explains how to create a default mapping with the required
+  `retention_policy`.
+- `query_influxql` on Cloud Dedicated, Cloud Serverless, and Clustered
+  returned the whole v1 `/query` body as one row, so `row_count` was always
+  1, an empty result counted as data, and `max_rows` capped nothing. Each
+  value in each series is now a row, shaped like the rows Core and
+  Enterprise return: `iox::measurement`, the series tags, then the columns.
+- A write that rejected several lines reported only the first. The error
+  message now lists up to five, and the envelope lists up to 100.
+- `write_line_protocol` error text adds a second line saying what to do
+  next, such as resending only the rejected lines or pointing at an ingest
+  node.
+- `health_check` reports a 404 from `/health` as `endpoint_absent` instead of
+  `unreachable`. InfluxDB 3 Cloud has no `/health` endpoint, so a server that
+  answered was reported as unreachable. `/ping` still decides health.
+- `write_line_protocol` on Cloud Dedicated failed for every write with
+  "Unsupported precision". The server passed the long precision name
+  (`second`) to the InfluxDB 3 client library, which accepts only `ns`, `us`,
+  `ms`, and `s`. It now converts the name, as the Cloud Serverless path does.
+- `query_sql` on Cloud Dedicated and Cloud Serverless dropped integer
+  results such as `COUNT(*)`, and returned `ok: true` with an empty row.
+  The server read results with the client library's `queryPoints()`, which
+  drops a computed Int64 column
+  ([influxdb3-js#979](https://github.com/InfluxCommunity/influxdb3-js/issues/979)).
+  It now uses `query()`, and rows are flat, as on Core and Enterprise:
+  - Integers are numbers, or strings when too large to represent exactly.
+  - `time` is an ISO 8601 string.
+  - Before, rows were the library's point objects, with `_time`, `_tags`,
+    and `_fields` as `[type, value]` pairs.
+  - The library gives timestamps in milliseconds, so they have millisecond
+    precision. Only the `time` column becomes a string. Any other timestamp
+    column, such as a `date_bin` result, is a number of epoch milliseconds.
+    The `query_sql` description says so. Full precision is tracked in
+    [#165](https://github.com/influxdata/influxdb3_mcp_server/issues/165).
+- Credential redaction no longer garbles error text. It treated any word
+  after "token" or "bearer" as a credential, so the 403 write advice "The
+  token can't write to this database" reached the agent as "The token
+  [REDACTED]'t write to this database". The same rule garbled server messages
+  such as "Invalid token provided". Only a value of 20 or more characters
+  after `Bearer` or `Token` is now redacted. Configured token values are
+  still redacted wherever they appear.
+
+### Known issues
+
+- For InfluxDB Clustered, the MCP server's HTTP client skips Transport Layer
+  Security (TLS) certificate verification. An intermediary could impersonate
+  the server and intercept credentials or data.
+- For InfluxDB Clustered, `query_sql` sends SQL to the v1 `/query` endpoint,
+  which takes InfluxQL. Clustered hasn't been tested against a live cluster
+  ([#166](https://github.com/influxdata/influxdb3_mcp_server/issues/166)).
+- The `cloud_*_database_token` tools are listed on every product, but work
+  only on Cloud Dedicated and Clustered
+  ([#168](https://github.com/influxdata/influxdb3_mcp_server/issues/168)).
+- The token-management tools haven't been tested on InfluxDB 3 Cloud
+  ([#167](https://github.com/influxdata/influxdb3_mcp_server/issues/167)).
 
 ## [2.0.1]
 
@@ -430,7 +649,7 @@ job. The npm version has already been published and cannot be republished.
 - **Help Service**: In-memory help content for optimal LLM performance
 - **Health Monitoring**: Real-time status checking with detailed diagnostics
 
-### Technical Details
+### Technical details
 
 - Built with @modelcontextprotocol/sdk v1.12.1
 - Uses @influxdata/influxdb3-client for InfluxDB connectivity

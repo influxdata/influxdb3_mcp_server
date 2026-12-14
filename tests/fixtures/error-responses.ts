@@ -1,10 +1,3 @@
-/**
- * Recorded InfluxDB error response fixtures.
- *
- * Axios errors (Core paths) have: error.response.status, error.response.statusText, error.response.data
- * SDK HttpError (Serverless paths) has: error.statusCode, error.statusMessage, error.body, error.json, error.message
- */
-
 export interface AxiosErrorShape {
   response: {
     status: number;
@@ -20,9 +13,8 @@ export interface SdkErrorShape {
   body: string | undefined;
   json: unknown;
   message: string;
+  headers?: Record<string, string>;
 }
-
-// ── Core / axios-based fixtures ────────────────────────────────────────────
 
 export const CORE_404_NONEXISTENT_DB: AxiosErrorShape = {
   response: {
@@ -69,8 +61,6 @@ export const CORE_500_UNKNOWN_QUOTED_WILDCARD_FIELD: AxiosErrorShape = {
   message: "Request failed with status code 500",
 };
 
-// ── Cloud Serverless / axios-shaped with {code, message} format ────────────
-
 export const SERVERLESS_AXIOS_400_INVALID_QUERY: AxiosErrorShape = {
   response: {
     status: 400,
@@ -93,8 +83,6 @@ export const SERVERLESS_AXIOS_404_NONEXISTENT_BUCKET: AxiosErrorShape = {
   message: "Request failed with status code 404",
 };
 
-// ── Cloud Serverless / SDK HttpError fixtures ──────────────────────────────
-
 export const SERVERLESS_SDK_400_INVALID_QUERY: SdkErrorShape = {
   statusCode: 400,
   statusMessage: "Bad Request",
@@ -114,4 +102,13 @@ export const SERVERLESS_SDK_404_NONEXISTENT_BUCKET: SdkErrorShape = {
   },
   message:
     'failed to initialize execute state: could not find bucket "nonexistent"',
+};
+
+/**
+ * Cloud Serverless v1 `/query` on a bucket with no DBRP mapping: HTTP 200 with
+ * the error in `results[0].error` (claim 20261123-0039). A default mapping with
+ * a `retention_policy` makes the bucket readable (claims 20261123-0040 to 0042).
+ */
+export const SERVERLESS_V1_QUERY_200_BUCKET_WITHOUT_DBRP = {
+  results: [{ statement_id: 0, error: "database not found: mybucket" }],
 };

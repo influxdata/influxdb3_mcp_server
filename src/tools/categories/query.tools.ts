@@ -1,7 +1,3 @@
-/**
- * Query and Schema Tools
- */
-
 import {
   investigateDatabase,
   tableMetadata,
@@ -11,6 +7,11 @@ import { z } from "zod";
 import { InfluxDBMasterService } from "../../services/influxdb-master.service.js";
 import { McpTool } from "../index.js";
 import { errorResponse, okResponse } from "../response.js";
+import {
+  capQueryResult,
+  loadResultCapLimits,
+  resultCapEnabled,
+} from "../result-cap.js";
 
 const queryFormatSchema = z
   .enum(["json", "jsonl", "csv", "pretty", "parquet"])
@@ -63,7 +64,6 @@ function readOnlyQueryInputSchema(queryDescription: string) {
         minimum: 1,
       },
     },
-    // Claude hosts reject root combinators. Enforce alias pairs in superRefine.
     required: [],
     additionalProperties: false,
   };
@@ -119,8 +119,9 @@ export function createQueryTools(
   return [
     {
       name: "query_sql",
+      minimumProfile: "readonly",
       description:
-        "Run one bounded, read-only SQL query against an InfluxDB 3 database. Accepts database as an alias for db and query as an alias for q; differing pairs are rejected. Defaults to JSON output and returns structured rows, warnings, and query metadata. Core and Enterprise also return jsonl or csv; Cloud Dedicated, Cloud Serverless, and Clustered return only JSON. Your answer must report metadata.completeness, the cap when capped, warnings, and row_count; see READING QUERY RESULTS in get_help. In SQL, quoted identifiers are exact column names; if a quoted selector contains *, treat it as wildcard intent, call describe_table, expand matching fields explicitly, then retry one bounded query_sql. Use query_influxql regex only when the user explicitly asks for InfluxQL or regex field selection.",
+        "Run one bounded, read-only SQL query against an InfluxDB 3 database. Accepts database as an alias for db and query as an alias for q; differing pairs are rejected. Defaults to JSON output and returns structured rows, warnings, and query metadata. Core and Enterprise also return jsonl or csv; Cloud Dedicated, Cloud Serverless, and Clustered return only JSON. On Cloud Dedicated and Cloud Serverless, timestamps have millisecond precision: time is an ISO 8601 string, and any other timestamp column, such as a date_bin result, is a number of epoch milliseconds. Your answer must report metadata.completeness, the cap when capped, warnings, and row_count; see READING QUERY RESULTS in get_help. In SQL, quoted identifiers are exact column names; if a quoted selector contains *, treat it as wildcard intent, call describe_table, expand matching fields explicitly, then retry one bounded query_sql. Use query_influxql regex only when the user explicitly asks for InfluxQL or regex field selection.",
       inputSchema: readOnlyQueryInputSchema("Read-only SQL query to run"),
       zodSchema: readOnlyQueryZodSchema,
       handler: async (args) => {
@@ -144,6 +145,7 @@ export function createQueryTools(
 
     {
       name: "query_influxql",
+      minimumProfile: "readonly",
       description:
         "Run one bounded, read-only InfluxQL query against an InfluxDB 3 database. Accepts database as an alias for db and query as an alias for q; differing pairs are rejected. Defaults to JSON output and returns structured rows, warnings, and query metadata. Core and Enterprise also return jsonl or csv; Cloud Dedicated, Cloud Serverless, and Clustered return only JSON. Your answer must report metadata.completeness, the cap when capped, warnings, and row_count; see READING QUERY RESULTS in get_help. Rejects SELECT INTO and destructive statements. Prefer query_sql for SQL prompts; use InfluxQL regex field selection only when the user explicitly asks for InfluxQL or regex field matching. For regex field selection, write SELECT /pattern/ FROM m; a type suffix such as /pattern/::field fails to parse.",
       inputSchema: readOnlyQueryInputSchema("Read-only InfluxQL query to run"),
@@ -169,6 +171,7 @@ export function createQueryTools(
 
     {
       name: "list_tables",
+      minimumProfile: "readonly",
       description:
         "List tables, also called measurements, in an InfluxDB database.",
       inputSchema: {
@@ -209,6 +212,7 @@ export function createQueryTools(
 
     {
       name: "describe_table",
+      minimumProfile: "readonly",
       description:
         "Describe table schema using InfluxDB metadata. Unknown tag/field roles are returned as category=unknown instead of guessed. Use this before retrying SQL queries that fail on quoted wildcard or unknown-field selectors; expand matching fields explicitly and run one bounded query_sql.",
       inputSchema: {
@@ -253,6 +257,8 @@ export function createQueryTools(
 
     {
       name: "investigate_database",
+      minimumProfile: "readonly",
+      refusedLegacyArguments: ["includeCardinality"],
       description:
         "Discover tables and schemas in a database, optionally sampling recent rows from each table with bounded reads.",
       inputSchema: {
@@ -323,9 +329,12 @@ export function createQueryTools(
 
     {
       name: "execute_query",
+      minimumProfile: "operator",
       description: `Deprecated since 2.0.0. Use query_sql for SQL queries. execute_query remains available for compatibility with existing clients.
 
 Execute a SQL query against an InfluxDB database (all versions). Returns results in the specified format (defaults to JSON). On Cloud Dedicated, Cloud Serverless, and Clustered, this tool supports only JSON output. For bounded reads that report completeness, use query_sql.
+
+Result size cap: off unless the server is configured with INFLUX_MCP_EXECUTE_QUERY_MAX_ROWS or INFLUX_MCP_EXECUTE_QUERY_MAX_CHARS. When on, a larger result is cut to whole rows and starts with a RESULT TRUNCATED notice; aggregate, add LIMIT, or narrow the time range instead of repeating the query.
 
 Large Dataset Warning: InfluxDB might contain massive time-series data. Always use COUNT(*) first to check size, then LIMIT/OFFSET for large results (>1000 rows).
 
@@ -372,11 +381,23 @@ Cloud Dedicated/Clustered & Cloud Serverless (v3) Requirements:
               format: args.format,
             },
           );
-          let resultText = "";
-          if (args.format === "json") {
-            resultText = `Query executed successfully:\n${JSON.stringify(result, null, 2)}`;
+          const heading =
+            args.format === "json"
+              ? "Query executed successfully:"
+              : `Query executed successfully (${args.format} format):`;
+          const limits = loadResultCapLimits();
+          let resultText: string;
+          if (resultCapEnabled(limits)) {
+            const capped = capQueryResult(result, args.format, limits);
+            // The notice comes first so a truncated result cannot be mistaken for a complete one.
+            resultText = `${heading}\n${capped.text}`;
+            if (capped.notice) resultText = `${capped.notice}\n${resultText}`;
           } else {
-            resultText = `Query executed successfully (${args.format} format):\n${result}`;
+            // No cap configured: the response stays as it was before the cap existed.
+            resultText =
+              args.format === "json"
+                ? `${heading}\n${JSON.stringify(result, null, 2)}`
+                : `${heading}\n${result}`;
           }
           return {
             content: [
@@ -402,6 +423,7 @@ Cloud Dedicated/Clustered & Cloud Serverless (v3) Requirements:
 
     {
       name: "get_measurements",
+      minimumProfile: "operator",
       description:
         "Get a list of all measurements (tables) in a database/bucket (all versions). Uses the InfluxDB information_schema.columns to discover tables.",
       inputSchema: {
@@ -454,6 +476,7 @@ Cloud Dedicated/Clustered & Cloud Serverless (v3) Requirements:
 
     {
       name: "get_measurement_schema",
+      minimumProfile: "operator",
       description:
         "Get the schema (column information) for a specific measurement/table (all versions). Shows column names, types, and categories (time/tag/field).",
       inputSchema: {

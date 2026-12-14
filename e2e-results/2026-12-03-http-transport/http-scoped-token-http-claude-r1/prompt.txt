@@ -1,0 +1,1 @@
+Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. Check whether the server is healthy, then list databases and query one row from a table you can read. Return JSON with each step's status.
