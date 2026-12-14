@@ -176,12 +176,12 @@ describe("capQueryResult", () => {
     expect(capped.notice).toContain("cut mid-record");
   });
 
-  it("caps csv by lines and always keeps the header", () => {
+  it("caps csv by records and keeps the header", () => {
     const csv = ["a,b", ...Array.from({ length: 50 }, (_, i) => `${i},x`)].join(
       "\n",
     );
     const capped = capQueryResult(csv, "csv", { maxRows: 10, maxChars: 0 });
-    const lines = capped.text.split("\n");
+    const lines = capped.text.trimEnd().split("\n");
     expect(lines[0]).toBe("a,b");
     expect(lines).toHaveLength(11);
     expect(capped).toMatchObject({ rowsReturned: 10, rowsTotal: 51 - 1 });

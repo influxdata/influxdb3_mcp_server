@@ -390,9 +390,8 @@ Cloud Dedicated/Clustered & Cloud Serverless (v3) Requirements:
           if (resultCapEnabled(limits)) {
             const capped = capQueryResult(result, args.format, limits);
             // The notice comes first so a truncated result cannot be mistaken for a complete one.
-            resultText = [capped.notice, heading, capped.text]
-              .filter(Boolean)
-              .join("\n");
+            resultText = `${heading}\n${capped.text}`;
+            if (capped.notice) resultText = `${capped.notice}\n${resultText}`;
           } else {
             // No cap configured: the response stays as it was before the cap existed.
             resultText =
