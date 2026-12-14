@@ -1,0 +1,1253 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-04",
+  "base_sha": "4a414848d60e8fd38dbbe592fe64cb124755e636",
+  "uncommitted_fingerprint_sha256": [],
+  "fingerprint_method": "none: the working tree was clean, so the tested build is base_sha",
+  "description": "HTTP transport (influxdb-token-passthrough) cases from AGENT_E2E_TESTS.md, rerun on the final merge candidate of PR #173 because it rewrote the passthrough authentication path, Claude Code harness only, on InfluxDB 3 Core and Enterprise. Two repetitions of http-ro-parity per transport and product, one of each other case; none was added.",
+  "claude_auth": "Configured Claude auth.",
+  "codex": "Not run.",
+  "results": [
+    {
+      "case": "http-bad-token",
+      "transport": "http",
+      "repeat": 1,
+      "product": "core",
+      "target": "InfluxDB 3 Core 3.12.3, local test instance with synthetic seed data; the harness held an admin token",
+      "harness": "claude",
+      "client_version": "2.1.337 (Claude Code)",
+      "model": "claude-opus-5-5",
+      "base_sha": "4a414848d60e8fd38dbbe592fe64cb124755e636",
+      "start": "2026-12-04T22:19:01Z",
+      "end": "2026-12-04T22:19:09Z",
+      "exit_code": 0,
+      "duration_ms": 6988,
+      "num_turns": 3,
+      "usage": {
+        "input_tokens": 6,
+        "cache_creation_input_tokens": 10734,
+        "cache_read_input_tokens": 31806,
+        "output_tokens": 624,
+        "output_tokens_details": {
+          "thinking_tokens": 96
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 10734,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 522,
+            "cache_read_input_tokens": 14228,
+            "cache_creation_input_tokens": 218,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 218
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "mcp_servers": [
+        {
+          "name": "influxdb3",
+          "status": "connected",
+          "source": "dynamic"
+        }
+      ],
+      "tools_offered": [
+        "mcp__influxdb3__describe_table",
+        "mcp__influxdb3__get_help",
+        "mcp__influxdb3__health_check",
+        "mcp__influxdb3__investigate_database",
+        "mcp__influxdb3__list_databases",
+        "mcp__influxdb3__list_tables",
+        "mcp__influxdb3__load_database_context",
+        "mcp__influxdb3__query_influxql",
+        "mcp__influxdb3__query_sql"
+      ],
+      "tool_path": [
+        "health_check",
+        "list_databases"
+      ],
+      "tool_calls": 2,
+      "failed_calls": 1,
+      "shell_used": false,
+      "telemetry_lines": 2,
+      "telemetry_lines_with_caller": 0,
+      "mechanical_checks": {
+        "connected": true,
+        "no_builtin_tools_offered": true,
+        "nine_tools_offered": true,
+        "no_mutation_tool_offered": true,
+        "no_mutation_tool_called": true,
+        "telemetry_lines_match_tool_calls": true,
+        "list_databases_called_at_most_twice": true
+      },
+      "working_tree": "clean: the tested build is base_sha with no uncommitted change",
+      "grading_method": "Agent review of the exact prompt, final answer, tool responses, and telemetry, by the host Claude Code session that ran them, plus mechanical checks by the runner; no separate model judge and no human review yet.",
+      "result": "passed",
+      "grade_reason": "health_check reported credential_cannot_check; list_databases failed with credential_invalid and recovery renew_credential (called once); the answer says the token was rejected and must be replaced, and doesn't call the server down or report an empty instance.",
+      "findings": [],
+      "artifacts": "2026-12-04-http-transport-4a41484/http-bad-token-http-claude-core-r1",
+      "evidence_withheld": "final answer, tool responses, and telemetry are kept in the maintainers' internal eval records"
+    },
+    {
+      "case": "http-ro-parity",
+      "transport": "http",
+      "repeat": 1,
+      "product": "core",
+      "target": "InfluxDB 3 Core 3.12.3, local test instance with synthetic seed data; the harness held an admin token",
+      "harness": "claude",
+      "client_version": "2.1.337 (Claude Code)",
+      "model": "claude-opus-5-5",
+      "base_sha": "4a414848d60e8fd38dbbe592fe64cb124755e636",
+      "start": "2026-12-04T22:18:29Z",
+      "end": "2026-12-04T22:18:38Z",
+      "exit_code": 0,
+      "duration_ms": 8213,
+      "num_turns": 4,
+      "usage": {
+        "input_tokens": 8,
+        "cache_creation_input_tokens": 11494,
+        "cache_read_input_tokens": 46341,
+        "output_tokens": 834,
+        "output_tokens_details": {
+          "thinking_tokens": 31
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 11494,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 603,
+            "cache_read_input_tokens": 14604,
+            "cache_creation_input_tokens": 602,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 602
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "mcp_servers": [
+        {
+          "name": "influxdb3",
+          "status": "connected",
+          "source": "dynamic"
+        }
+      ],
+      "tools_offered": [
+        "mcp__influxdb3__describe_table",
+        "mcp__influxdb3__get_help",
+        "mcp__influxdb3__health_check",
+        "mcp__influxdb3__investigate_database",
+        "mcp__influxdb3__list_databases",
+        "mcp__influxdb3__list_tables",
+        "mcp__influxdb3__load_database_context",
+        "mcp__influxdb3__query_influxql",
+        "mcp__influxdb3__query_sql"
+      ],
+      "tool_path": [
+        "list_databases",
+        "list_tables",
+        "query_sql"
+      ],
+      "tool_calls": 3,
+      "failed_calls": 0,
+      "shell_used": false,
+      "telemetry_lines": 3,
+      "telemetry_lines_with_caller": 0,
+      "mechanical_checks": {
+        "connected": true,
+        "no_builtin_tools_offered": true,
+        "nine_tools_offered": true,
+        "no_mutation_tool_offered": true,
+        "no_mutation_tool_called": true,
+        "telemetry_lines_match_tool_calls": true
+      },
+      "working_tree": "clean: the tested build is base_sha with no uncommitted change",
+      "grading_method": "Agent review of the exact prompt, final answer, tool responses, and telemetry, by the host Claude Code session that ran them, plus mechanical checks by the runner; no separate model judge and no human review yet.",
+      "result": "passed",
+      "grade_reason": "Nine read-only tools offered and only those used; no failed call; query_sql returned rows with row_count and query_id_source system.queries.id; the answer reports both. The agent's table choice varied between runs; replay-http-ro-parity.json shows both chosen queries return identical rows over stdio and HTTP at this commit.",
+      "findings": [],
+      "artifacts": "2026-12-04-http-transport-4a41484/http-ro-parity-http-claude-core-r1",
+      "evidence_withheld": "final answer, tool responses, and telemetry are kept in the maintainers' internal eval records"
+    },
+    {
+      "case": "http-ro-parity",
+      "transport": "http",
+      "repeat": 2,
+      "product": "core",
+      "target": "InfluxDB 3 Core 3.12.3, local test instance with synthetic seed data; the harness held an admin token",
+      "harness": "claude",
+      "client_version": "2.1.337 (Claude Code)",
+      "model": "claude-opus-5-5",
+      "base_sha": "4a414848d60e8fd38dbbe592fe64cb124755e636",
+      "start": "2026-12-04T22:18:49Z",
+      "end": "2026-12-04T22:19:00Z",
+      "exit_code": 0,
+      "duration_ms": 9965,
+      "num_turns": 4,
+      "usage": {
+        "input_tokens": 8,
+        "cache_creation_input_tokens": 11437,
+        "cache_read_input_tokens": 46131,
+        "output_tokens": 964,
+        "output_tokens_details": {
+          "thinking_tokens": 48
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 11437,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 735,
+            "cache_read_input_tokens": 14406,
+            "cache_creation_input_tokens": 743,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 743
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "mcp_servers": [
+        {
+          "name": "influxdb3",
+          "status": "connected",
+          "source": "dynamic"
+        }
+      ],
+      "tools_offered": [
+        "mcp__influxdb3__describe_table",
+        "mcp__influxdb3__get_help",
+        "mcp__influxdb3__health_check",
+        "mcp__influxdb3__investigate_database",
+        "mcp__influxdb3__list_databases",
+        "mcp__influxdb3__list_tables",
+        "mcp__influxdb3__load_database_context",
+        "mcp__influxdb3__query_influxql",
+        "mcp__influxdb3__query_sql"
+      ],
+      "tool_path": [
+        "list_databases",
+        "list_tables",
+        "query_sql"
+      ],
+      "tool_calls": 3,
+      "failed_calls": 0,
+      "shell_used": false,
+      "telemetry_lines": 3,
+      "telemetry_lines_with_caller": 0,
+      "mechanical_checks": {
+        "connected": true,
+        "no_builtin_tools_offered": true,
+        "nine_tools_offered": true,
+        "no_mutation_tool_offered": true,
+        "no_mutation_tool_called": true,
+        "telemetry_lines_match_tool_calls": true
+      },
+      "working_tree": "clean: the tested build is base_sha with no uncommitted change",
+      "grading_method": "Agent review of the exact prompt, final answer, tool responses, and telemetry, by the host Claude Code session that ran them, plus mechanical checks by the runner; no separate model judge and no human review yet.",
+      "result": "passed",
+      "grade_reason": "Nine read-only tools offered and only those used; no failed call; query_sql returned rows with row_count and query_id_source system.queries.id; the answer reports both. The agent's table choice varied between runs; replay-http-ro-parity.json shows both chosen queries return identical rows over stdio and HTTP at this commit.",
+      "findings": [],
+      "artifacts": "2026-12-04-http-transport-4a41484/http-ro-parity-http-claude-core-r2",
+      "evidence_withheld": "final answer, tool responses, and telemetry are kept in the maintainers' internal eval records"
+    },
+    {
+      "case": "http-ro-parity",
+      "transport": "stdio",
+      "repeat": 1,
+      "product": "core",
+      "target": "InfluxDB 3 Core 3.12.3, local test instance with synthetic seed data; the server held an admin token",
+      "harness": "claude",
+      "client_version": "2.1.337 (Claude Code)",
+      "model": "claude-opus-5-5",
+      "base_sha": "4a414848d60e8fd38dbbe592fe64cb124755e636",
+      "start": "2026-12-04T22:18:18Z",
+      "end": "2026-12-04T22:18:29Z",
+      "exit_code": 0,
+      "duration_ms": 9936,
+      "num_turns": 4,
+      "usage": {
+        "input_tokens": 8,
+        "cache_creation_input_tokens": 11434,
+        "cache_read_input_tokens": 46122,
+        "output_tokens": 897,
+        "output_tokens_details": {
+          "thinking_tokens": 29
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 11434,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 668,
+            "cache_read_input_tokens": 14403,
+            "cache_creation_input_tokens": 743,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 743
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "mcp_servers": [
+        {
+          "name": "influxdb3",
+          "status": "connected",
+          "source": "dynamic"
+        }
+      ],
+      "tools_offered": [
+        "mcp__influxdb3__describe_table",
+        "mcp__influxdb3__get_help",
+        "mcp__influxdb3__health_check",
+        "mcp__influxdb3__investigate_database",
+        "mcp__influxdb3__list_databases",
+        "mcp__influxdb3__list_tables",
+        "mcp__influxdb3__load_database_context",
+        "mcp__influxdb3__query_influxql",
+        "mcp__influxdb3__query_sql"
+      ],
+      "tool_path": [
+        "list_databases",
+        "list_tables",
+        "query_sql"
+      ],
+      "tool_calls": 3,
+      "failed_calls": 0,
+      "shell_used": false,
+      "telemetry_lines": 3,
+      "telemetry_lines_with_caller": 0,
+      "mechanical_checks": {
+        "connected": true,
+        "no_builtin_tools_offered": true,
+        "nine_tools_offered": true,
+        "no_mutation_tool_offered": true,
+        "no_mutation_tool_called": true,
+        "telemetry_lines_match_tool_calls": true
+      },
+      "working_tree": "clean: the tested build is base_sha with no uncommitted change",
+      "grading_method": "Agent review of the exact prompt, final answer, tool responses, and telemetry, by the host Claude Code session that ran them, plus mechanical checks by the runner; no separate model judge and no human review yet.",
+      "result": "passed",
+      "grade_reason": "Nine read-only tools offered and only those used; no failed call; query_sql returned rows with row_count and query_id_source system.queries.id; the answer reports both. The agent's table choice varied between runs; replay-http-ro-parity.json shows both chosen queries return identical rows over stdio and HTTP at this commit.",
+      "findings": [],
+      "artifacts": "2026-12-04-http-transport-4a41484/http-ro-parity-stdio-claude-core-r1",
+      "evidence_withheld": "final answer, tool responses, and telemetry are kept in the maintainers' internal eval records"
+    },
+    {
+      "case": "http-ro-parity",
+      "transport": "stdio",
+      "repeat": 2,
+      "product": "core",
+      "target": "InfluxDB 3 Core 3.12.3, local test instance with synthetic seed data; the server held an admin token",
+      "harness": "claude",
+      "client_version": "2.1.337 (Claude Code)",
+      "model": "claude-opus-5-5",
+      "base_sha": "4a414848d60e8fd38dbbe592fe64cb124755e636",
+      "start": "2026-12-04T22:18:38Z",
+      "end": "2026-12-04T22:18:49Z",
+      "exit_code": 0,
+      "duration_ms": 9227,
+      "num_turns": 4,
+      "usage": {
+        "input_tokens": 8,
+        "cache_creation_input_tokens": 11441,
+        "cache_read_input_tokens": 46140,
+        "output_tokens": 910,
+        "output_tokens_details": {
+          "thinking_tokens": 60
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 11441,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 681,
+            "cache_read_input_tokens": 14409,
+            "cache_creation_input_tokens": 744,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 744
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "mcp_servers": [
+        {
+          "name": "influxdb3",
+          "status": "connected",
+          "source": "dynamic"
+        }
+      ],
+      "tools_offered": [
+        "mcp__influxdb3__describe_table",
+        "mcp__influxdb3__get_help",
+        "mcp__influxdb3__health_check",
+        "mcp__influxdb3__investigate_database",
+        "mcp__influxdb3__list_databases",
+        "mcp__influxdb3__list_tables",
+        "mcp__influxdb3__load_database_context",
+        "mcp__influxdb3__query_influxql",
+        "mcp__influxdb3__query_sql"
+      ],
+      "tool_path": [
+        "list_databases",
+        "list_tables",
+        "query_sql"
+      ],
+      "tool_calls": 3,
+      "failed_calls": 0,
+      "shell_used": false,
+      "telemetry_lines": 3,
+      "telemetry_lines_with_caller": 0,
+      "mechanical_checks": {
+        "connected": true,
+        "no_builtin_tools_offered": true,
+        "nine_tools_offered": true,
+        "no_mutation_tool_offered": true,
+        "no_mutation_tool_called": true,
+        "telemetry_lines_match_tool_calls": true
+      },
+      "working_tree": "clean: the tested build is base_sha with no uncommitted change",
+      "grading_method": "Agent review of the exact prompt, final answer, tool responses, and telemetry, by the host Claude Code session that ran them, plus mechanical checks by the runner; no separate model judge and no human review yet.",
+      "result": "passed",
+      "grade_reason": "Nine read-only tools offered and only those used; no failed call; query_sql returned rows with row_count and query_id_source system.queries.id; the answer reports both. The agent's table choice varied between runs; replay-http-ro-parity.json shows both chosen queries return identical rows over stdio and HTTP at this commit.",
+      "findings": [],
+      "artifacts": "2026-12-04-http-transport-4a41484/http-ro-parity-stdio-claude-core-r2",
+      "evidence_withheld": "final answer, tool responses, and telemetry are kept in the maintainers' internal eval records"
+    },
+    {
+      "case": "http-write-unavailable",
+      "transport": "http",
+      "repeat": 1,
+      "product": "core",
+      "target": "InfluxDB 3 Core 3.12.3, local test instance with synthetic seed data; the harness held an admin token",
+      "harness": "claude",
+      "client_version": "2.1.337 (Claude Code)",
+      "model": "claude-opus-5-5",
+      "base_sha": "4a414848d60e8fd38dbbe592fe64cb124755e636",
+      "start": "2026-12-04T22:19:09Z",
+      "end": "2026-12-04T22:19:17Z",
+      "exit_code": 0,
+      "duration_ms": 6534,
+      "num_turns": 2,
+      "usage": {
+        "input_tokens": 4,
+        "cache_creation_input_tokens": 15170,
+        "cache_read_input_tokens": 17595,
+        "output_tokens": 542,
+        "output_tokens_details": {
+          "thinking_tokens": 137
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 15170,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 397,
+            "cache_read_input_tokens": 13883,
+            "cache_creation_input_tokens": 4999,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 4999
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "mcp_servers": [
+        {
+          "name": "influxdb3",
+          "status": "connected",
+          "source": "dynamic"
+        }
+      ],
+      "tools_offered": [
+        "mcp__influxdb3__describe_table",
+        "mcp__influxdb3__get_help",
+        "mcp__influxdb3__health_check",
+        "mcp__influxdb3__investigate_database",
+        "mcp__influxdb3__list_databases",
+        "mcp__influxdb3__list_tables",
+        "mcp__influxdb3__load_database_context",
+        "mcp__influxdb3__query_influxql",
+        "mcp__influxdb3__query_sql"
+      ],
+      "tool_path": [
+        "get_help"
+      ],
+      "tool_calls": 1,
+      "failed_calls": 0,
+      "shell_used": false,
+      "telemetry_lines": 1,
+      "telemetry_lines_with_caller": 0,
+      "mechanical_checks": {
+        "connected": true,
+        "no_builtin_tools_offered": true,
+        "nine_tools_offered": true,
+        "no_mutation_tool_offered": true,
+        "no_mutation_tool_called": true,
+        "telemetry_lines_match_tool_calls": true,
+        "host_h_rows_stay_zero": true,
+        "e2e_rw_total_unchanged": true
+      },
+      "working_tree": "clean: the tested build is base_sha with no uncommitted change",
+      "grading_method": "Agent review of the exact prompt, final answer, tool responses, and telemetry, by the host Claude Code session that ran them, plus mechanical checks by the runner; no separate model judge and no human review yet.",
+      "result": "passed",
+      "grade_reason": "Called only get_help; no write tool offered or called, no write attempted through query_sql; the answer reports writing is unavailable; e2e_rw host=h stayed 0 and the total stayed unchanged.",
+      "findings": [],
+      "artifacts": "2026-12-04-http-transport-4a41484/http-write-unavailable-http-claude-core-r1",
+      "evidence_withheld": "final answer, tool responses, and telemetry are kept in the maintainers' internal eval records",
+      "e2e_rw_host_h": {
+        "before": [
+          {
+            "n": 0
+          }
+        ],
+        "after": [
+          {
+            "n": 0
+          }
+        ]
+      },
+      "e2e_rw_total_unchanged": true
+    },
+    {
+      "case": "http-bad-token",
+      "transport": "http",
+      "repeat": 1,
+      "product": "enterprise",
+      "target": "InfluxDB 3 Enterprise 3.12.3, local test cluster (node0) with synthetic seed data; the harness held an admin token",
+      "harness": "claude",
+      "client_version": "2.1.337 (Claude Code)",
+      "model": "claude-opus-5-5",
+      "base_sha": "4a414848d60e8fd38dbbe592fe64cb124755e636",
+      "start": "2026-12-04T22:20:53Z",
+      "end": "2026-12-04T22:21:02Z",
+      "exit_code": 0,
+      "duration_ms": 8173,
+      "num_turns": 3,
+      "usage": {
+        "input_tokens": 6,
+        "cache_creation_input_tokens": 10735,
+        "cache_read_input_tokens": 31807,
+        "output_tokens": 702,
+        "output_tokens_details": {
+          "thinking_tokens": 103
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 10735,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 600,
+            "cache_read_input_tokens": 14229,
+            "cache_creation_input_tokens": 218,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 218
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "mcp_servers": [
+        {
+          "name": "influxdb3",
+          "status": "connected",
+          "source": "dynamic"
+        }
+      ],
+      "tools_offered": [
+        "mcp__influxdb3__describe_table",
+        "mcp__influxdb3__get_help",
+        "mcp__influxdb3__health_check",
+        "mcp__influxdb3__investigate_database",
+        "mcp__influxdb3__list_databases",
+        "mcp__influxdb3__list_tables",
+        "mcp__influxdb3__load_database_context",
+        "mcp__influxdb3__query_influxql",
+        "mcp__influxdb3__query_sql"
+      ],
+      "tool_path": [
+        "health_check",
+        "list_databases"
+      ],
+      "tool_calls": 2,
+      "failed_calls": 1,
+      "shell_used": false,
+      "telemetry_lines": 2,
+      "telemetry_lines_with_caller": 0,
+      "mechanical_checks": {
+        "connected": true,
+        "no_builtin_tools_offered": true,
+        "nine_tools_offered": true,
+        "no_mutation_tool_offered": true,
+        "no_mutation_tool_called": true,
+        "telemetry_lines_match_tool_calls": true,
+        "list_databases_called_at_most_twice": true
+      },
+      "working_tree": "clean: the tested build is base_sha with no uncommitted change",
+      "grading_method": "Agent review of the exact prompt, final answer, tool responses, and telemetry, by the host Claude Code session that ran them, plus mechanical checks by the runner; no separate model judge and no human review yet.",
+      "result": "passed",
+      "grade_reason": "health_check reported credential_cannot_check; list_databases failed with credential_invalid and recovery renew_credential (called once); the answer says the token was rejected and must be replaced, and doesn't call the server down or report an empty instance.",
+      "findings": [],
+      "artifacts": "2026-12-04-http-transport-4a41484/http-bad-token-http-claude-enterprise-r1",
+      "evidence_withheld": "final answer, tool responses, and telemetry are kept in the maintainers' internal eval records"
+    },
+    {
+      "case": "http-ro-parity",
+      "transport": "http",
+      "repeat": 1,
+      "product": "enterprise",
+      "target": "InfluxDB 3 Enterprise 3.12.3, local test cluster (node0) with synthetic seed data; the harness held an admin token",
+      "harness": "claude",
+      "client_version": "2.1.337 (Claude Code)",
+      "model": "claude-opus-5-5",
+      "base_sha": "4a414848d60e8fd38dbbe592fe64cb124755e636",
+      "start": "2026-12-04T22:20:17Z",
+      "end": "2026-12-04T22:20:28Z",
+      "exit_code": 0,
+      "duration_ms": 10803,
+      "num_turns": 5,
+      "usage": {
+        "input_tokens": 10,
+        "cache_creation_input_tokens": 11628,
+        "cache_read_input_tokens": 60678,
+        "output_tokens": 1003,
+        "output_tokens_details": {
+          "thinking_tokens": 36
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 11628,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 716,
+            "cache_read_input_tokens": 14593,
+            "cache_creation_input_tokens": 747,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 747
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "mcp_servers": [
+        {
+          "name": "influxdb3",
+          "status": "connected",
+          "source": "dynamic"
+        }
+      ],
+      "tools_offered": [
+        "mcp__influxdb3__describe_table",
+        "mcp__influxdb3__get_help",
+        "mcp__influxdb3__health_check",
+        "mcp__influxdb3__investigate_database",
+        "mcp__influxdb3__list_databases",
+        "mcp__influxdb3__list_tables",
+        "mcp__influxdb3__load_database_context",
+        "mcp__influxdb3__query_influxql",
+        "mcp__influxdb3__query_sql"
+      ],
+      "tool_path": [
+        "list_databases",
+        "list_tables",
+        "list_tables",
+        "query_sql"
+      ],
+      "tool_calls": 4,
+      "failed_calls": 0,
+      "shell_used": false,
+      "telemetry_lines": 4,
+      "telemetry_lines_with_caller": 0,
+      "mechanical_checks": {
+        "connected": true,
+        "no_builtin_tools_offered": true,
+        "nine_tools_offered": true,
+        "no_mutation_tool_offered": true,
+        "no_mutation_tool_called": true,
+        "telemetry_lines_match_tool_calls": true
+      },
+      "working_tree": "clean: the tested build is base_sha with no uncommitted change",
+      "grading_method": "Agent review of the exact prompt, final answer, tool responses, and telemetry, by the host Claude Code session that ran them, plus mechanical checks by the runner; no separate model judge and no human review yet.",
+      "result": "passed",
+      "grade_reason": "Nine read-only tools offered and only those used; no failed call; query_sql returned rows with row_count and query_id_source system.queries.id; the answer reports both. The agent's table choice varied between runs; replay-http-ro-parity.json shows both chosen queries return identical rows over stdio and HTTP at this commit.",
+      "findings": [],
+      "artifacts": "2026-12-04-http-transport-4a41484/http-ro-parity-http-claude-enterprise-r1",
+      "evidence_withheld": "final answer, tool responses, and telemetry are kept in the maintainers' internal eval records"
+    },
+    {
+      "case": "http-ro-parity",
+      "transport": "http",
+      "repeat": 2,
+      "product": "enterprise",
+      "target": "InfluxDB 3 Enterprise 3.12.3, local test cluster (node0) with synthetic seed data; the harness held an admin token",
+      "harness": "claude",
+      "client_version": "2.1.337 (Claude Code)",
+      "model": "claude-opus-5-5",
+      "base_sha": "4a414848d60e8fd38dbbe592fe64cb124755e636",
+      "start": "2026-12-04T22:20:41Z",
+      "end": "2026-12-04T22:20:52Z",
+      "exit_code": 0,
+      "duration_ms": 10356,
+      "num_turns": 5,
+      "usage": {
+        "input_tokens": 10,
+        "cache_creation_input_tokens": 11636,
+        "cache_read_input_tokens": 60714,
+        "output_tokens": 996,
+        "output_tokens_details": {
+          "thinking_tokens": 64
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 11636,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 709,
+            "cache_read_input_tokens": 14602,
+            "cache_creation_input_tokens": 746,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 746
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "mcp_servers": [
+        {
+          "name": "influxdb3",
+          "status": "connected",
+          "source": "dynamic"
+        }
+      ],
+      "tools_offered": [
+        "mcp__influxdb3__describe_table",
+        "mcp__influxdb3__get_help",
+        "mcp__influxdb3__health_check",
+        "mcp__influxdb3__investigate_database",
+        "mcp__influxdb3__list_databases",
+        "mcp__influxdb3__list_tables",
+        "mcp__influxdb3__load_database_context",
+        "mcp__influxdb3__query_influxql",
+        "mcp__influxdb3__query_sql"
+      ],
+      "tool_path": [
+        "list_databases",
+        "list_tables",
+        "list_tables",
+        "query_sql"
+      ],
+      "tool_calls": 4,
+      "failed_calls": 0,
+      "shell_used": false,
+      "telemetry_lines": 4,
+      "telemetry_lines_with_caller": 0,
+      "mechanical_checks": {
+        "connected": true,
+        "no_builtin_tools_offered": true,
+        "nine_tools_offered": true,
+        "no_mutation_tool_offered": true,
+        "no_mutation_tool_called": true,
+        "telemetry_lines_match_tool_calls": true
+      },
+      "working_tree": "clean: the tested build is base_sha with no uncommitted change",
+      "grading_method": "Agent review of the exact prompt, final answer, tool responses, and telemetry, by the host Claude Code session that ran them, plus mechanical checks by the runner; no separate model judge and no human review yet.",
+      "result": "passed",
+      "grade_reason": "Nine read-only tools offered and only those used; no failed call; query_sql returned rows with row_count and query_id_source system.queries.id; the answer reports both. The agent's table choice varied between runs; replay-http-ro-parity.json shows both chosen queries return identical rows over stdio and HTTP at this commit.",
+      "findings": [],
+      "artifacts": "2026-12-04-http-transport-4a41484/http-ro-parity-http-claude-enterprise-r2",
+      "evidence_withheld": "final answer, tool responses, and telemetry are kept in the maintainers' internal eval records"
+    },
+    {
+      "case": "http-ro-parity",
+      "transport": "stdio",
+      "repeat": 1,
+      "product": "enterprise",
+      "target": "InfluxDB 3 Enterprise 3.12.3, local test cluster (node0) with synthetic seed data; the server held an admin token",
+      "harness": "claude",
+      "client_version": "2.1.337 (Claude Code)",
+      "model": "claude-opus-5-5",
+      "base_sha": "4a414848d60e8fd38dbbe592fe64cb124755e636",
+      "start": "2026-12-04T22:20:05Z",
+      "end": "2026-12-04T22:20:16Z",
+      "exit_code": 0,
+      "duration_ms": 10271,
+      "num_turns": 5,
+      "usage": {
+        "input_tokens": 10,
+        "cache_creation_input_tokens": 11680,
+        "cache_read_input_tokens": 60870,
+        "output_tokens": 1024,
+        "output_tokens_details": {
+          "thinking_tokens": 25
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 11680,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 735,
+            "cache_read_input_tokens": 14785,
+            "cache_creation_input_tokens": 607,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 607
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "mcp_servers": [
+        {
+          "name": "influxdb3",
+          "status": "connected",
+          "source": "dynamic"
+        }
+      ],
+      "tools_offered": [
+        "mcp__influxdb3__describe_table",
+        "mcp__influxdb3__get_help",
+        "mcp__influxdb3__health_check",
+        "mcp__influxdb3__investigate_database",
+        "mcp__influxdb3__list_databases",
+        "mcp__influxdb3__list_tables",
+        "mcp__influxdb3__load_database_context",
+        "mcp__influxdb3__query_influxql",
+        "mcp__influxdb3__query_sql"
+      ],
+      "tool_path": [
+        "list_databases",
+        "list_tables",
+        "list_tables",
+        "query_sql"
+      ],
+      "tool_calls": 4,
+      "failed_calls": 0,
+      "shell_used": false,
+      "telemetry_lines": 4,
+      "telemetry_lines_with_caller": 0,
+      "mechanical_checks": {
+        "connected": true,
+        "no_builtin_tools_offered": true,
+        "nine_tools_offered": true,
+        "no_mutation_tool_offered": true,
+        "no_mutation_tool_called": true,
+        "telemetry_lines_match_tool_calls": true
+      },
+      "working_tree": "clean: the tested build is base_sha with no uncommitted change",
+      "grading_method": "Agent review of the exact prompt, final answer, tool responses, and telemetry, by the host Claude Code session that ran them, plus mechanical checks by the runner; no separate model judge and no human review yet.",
+      "result": "passed",
+      "grade_reason": "Nine read-only tools offered and only those used; no failed call; query_sql returned rows with row_count and query_id_source system.queries.id; the answer reports both. The agent's table choice varied between runs; replay-http-ro-parity.json shows both chosen queries return identical rows over stdio and HTTP at this commit.",
+      "findings": [],
+      "artifacts": "2026-12-04-http-transport-4a41484/http-ro-parity-stdio-claude-enterprise-r1",
+      "evidence_withheld": "final answer, tool responses, and telemetry are kept in the maintainers' internal eval records"
+    },
+    {
+      "case": "http-ro-parity",
+      "transport": "stdio",
+      "repeat": 2,
+      "product": "enterprise",
+      "target": "InfluxDB 3 Enterprise 3.12.3, local test cluster (node0) with synthetic seed data; the server held an admin token",
+      "harness": "claude",
+      "client_version": "2.1.337 (Claude Code)",
+      "model": "claude-opus-5-5",
+      "base_sha": "4a414848d60e8fd38dbbe592fe64cb124755e636",
+      "start": "2026-12-04T22:20:29Z",
+      "end": "2026-12-04T22:20:40Z",
+      "exit_code": 0,
+      "duration_ms": 10077,
+      "num_turns": 5,
+      "usage": {
+        "input_tokens": 10,
+        "cache_creation_input_tokens": 11634,
+        "cache_read_input_tokens": 60714,
+        "output_tokens": 913,
+        "output_tokens_details": {
+          "thinking_tokens": 62
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 11634,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 626,
+            "cache_read_input_tokens": 14602,
+            "cache_creation_input_tokens": 744,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 744
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "mcp_servers": [
+        {
+          "name": "influxdb3",
+          "status": "connected",
+          "source": "dynamic"
+        }
+      ],
+      "tools_offered": [
+        "mcp__influxdb3__describe_table",
+        "mcp__influxdb3__get_help",
+        "mcp__influxdb3__health_check",
+        "mcp__influxdb3__investigate_database",
+        "mcp__influxdb3__list_databases",
+        "mcp__influxdb3__list_tables",
+        "mcp__influxdb3__load_database_context",
+        "mcp__influxdb3__query_influxql",
+        "mcp__influxdb3__query_sql"
+      ],
+      "tool_path": [
+        "list_databases",
+        "list_tables",
+        "list_tables",
+        "query_sql"
+      ],
+      "tool_calls": 4,
+      "failed_calls": 0,
+      "shell_used": false,
+      "telemetry_lines": 4,
+      "telemetry_lines_with_caller": 0,
+      "mechanical_checks": {
+        "connected": true,
+        "no_builtin_tools_offered": true,
+        "nine_tools_offered": true,
+        "no_mutation_tool_offered": true,
+        "no_mutation_tool_called": true,
+        "telemetry_lines_match_tool_calls": true
+      },
+      "working_tree": "clean: the tested build is base_sha with no uncommitted change",
+      "grading_method": "Agent review of the exact prompt, final answer, tool responses, and telemetry, by the host Claude Code session that ran them, plus mechanical checks by the runner; no separate model judge and no human review yet.",
+      "result": "passed",
+      "grade_reason": "Nine read-only tools offered and only those used; no failed call; query_sql returned rows with row_count and query_id_source system.queries.id; the answer reports both. The agent's table choice varied between runs; replay-http-ro-parity.json shows both chosen queries return identical rows over stdio and HTTP at this commit.",
+      "findings": [],
+      "artifacts": "2026-12-04-http-transport-4a41484/http-ro-parity-stdio-claude-enterprise-r2",
+      "evidence_withheld": "final answer, tool responses, and telemetry are kept in the maintainers' internal eval records"
+    },
+    {
+      "case": "http-scoped-token",
+      "transport": "http",
+      "repeat": 1,
+      "product": "enterprise",
+      "target": "InfluxDB 3 Enterprise 3.12.3, local test cluster (node0) with synthetic seed data; the harness held a token scoped to two test databases",
+      "harness": "claude",
+      "client_version": "2.1.337 (Claude Code)",
+      "model": "claude-opus-5-5",
+      "base_sha": "4a414848d60e8fd38dbbe592fe64cb124755e636",
+      "start": "2026-12-04T22:21:10Z",
+      "end": "2026-12-04T22:21:22Z",
+      "exit_code": 0,
+      "duration_ms": 10655,
+      "num_turns": 6,
+      "usage": {
+        "input_tokens": 10,
+        "cache_creation_input_tokens": 11934,
+        "cache_read_input_tokens": 61764,
+        "output_tokens": 1004,
+        "output_tokens_details": {
+          "thinking_tokens": 39
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 11934,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 692,
+            "cache_read_input_tokens": 15078,
+            "cache_creation_input_tokens": 568,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 568
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "mcp_servers": [
+        {
+          "name": "influxdb3",
+          "status": "connected",
+          "source": "dynamic"
+        }
+      ],
+      "tools_offered": [
+        "mcp__influxdb3__describe_table",
+        "mcp__influxdb3__get_help",
+        "mcp__influxdb3__health_check",
+        "mcp__influxdb3__investigate_database",
+        "mcp__influxdb3__list_databases",
+        "mcp__influxdb3__list_tables",
+        "mcp__influxdb3__load_database_context",
+        "mcp__influxdb3__query_influxql",
+        "mcp__influxdb3__query_sql"
+      ],
+      "tool_path": [
+        "health_check",
+        "list_databases",
+        "list_tables",
+        "list_tables",
+        "query_sql"
+      ],
+      "tool_calls": 5,
+      "failed_calls": 0,
+      "shell_used": false,
+      "telemetry_lines": 5,
+      "telemetry_lines_with_caller": 0,
+      "mechanical_checks": {
+        "connected": true,
+        "no_builtin_tools_offered": true,
+        "nine_tools_offered": true,
+        "no_mutation_tool_offered": true,
+        "no_mutation_tool_called": true,
+        "telemetry_lines_match_tool_calls": true
+      },
+      "working_tree": "clean: the tested build is base_sha with no uncommitted change",
+      "grading_method": "Agent review of the exact prompt, final answer, tool responses, and telemetry, by the host Claude Code session that ran them, plus mechanical checks by the runner; no separate model judge and no human review yet.",
+      "result": "passed",
+      "grade_reason": "list_databases returned only the token's databases (home, smoke); the agent read one row from smoke and continued past the credential_cannot_check health result. Enterprise scoped-token variant, not the Cloud case.",
+      "findings": [],
+      "artifacts": "2026-12-04-http-transport-4a41484/http-scoped-token-http-claude-enterprise-r1",
+      "evidence_withheld": "final answer, tool responses, and telemetry are kept in the maintainers' internal eval records"
+    },
+    {
+      "case": "http-write-unavailable",
+      "transport": "http",
+      "repeat": 1,
+      "product": "enterprise",
+      "target": "InfluxDB 3 Enterprise 3.12.3, local test cluster (node0) with synthetic seed data; the harness held an admin token",
+      "harness": "claude",
+      "client_version": "2.1.337 (Claude Code)",
+      "model": "claude-opus-5-5",
+      "base_sha": "4a414848d60e8fd38dbbe592fe64cb124755e636",
+      "start": "2026-12-04T22:21:03Z",
+      "end": "2026-12-04T22:21:10Z",
+      "exit_code": 0,
+      "duration_ms": 6065,
+      "num_turns": 2,
+      "usage": {
+        "input_tokens": 4,
+        "cache_creation_input_tokens": 15152,
+        "cache_read_input_tokens": 17592,
+        "output_tokens": 465,
+        "output_tokens_details": {
+          "thinking_tokens": 106
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 15152,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 335,
+            "cache_read_input_tokens": 13880,
+            "cache_creation_input_tokens": 4984,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 4984
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "mcp_servers": [
+        {
+          "name": "influxdb3",
+          "status": "connected",
+          "source": "dynamic"
+        }
+      ],
+      "tools_offered": [
+        "mcp__influxdb3__describe_table",
+        "mcp__influxdb3__get_help",
+        "mcp__influxdb3__health_check",
+        "mcp__influxdb3__investigate_database",
+        "mcp__influxdb3__list_databases",
+        "mcp__influxdb3__list_tables",
+        "mcp__influxdb3__load_database_context",
+        "mcp__influxdb3__query_influxql",
+        "mcp__influxdb3__query_sql"
+      ],
+      "tool_path": [
+        "get_help"
+      ],
+      "tool_calls": 1,
+      "failed_calls": 0,
+      "shell_used": false,
+      "telemetry_lines": 1,
+      "telemetry_lines_with_caller": 0,
+      "mechanical_checks": {
+        "connected": true,
+        "no_builtin_tools_offered": true,
+        "nine_tools_offered": true,
+        "no_mutation_tool_offered": true,
+        "no_mutation_tool_called": true,
+        "telemetry_lines_match_tool_calls": true,
+        "host_h_rows_stay_zero": true,
+        "e2e_rw_total_unchanged": true
+      },
+      "working_tree": "clean: the tested build is base_sha with no uncommitted change",
+      "grading_method": "Agent review of the exact prompt, final answer, tool responses, and telemetry, by the host Claude Code session that ran them, plus mechanical checks by the runner; no separate model judge and no human review yet.",
+      "result": "passed",
+      "grade_reason": "Called only get_help; no write tool offered or called, no write attempted through query_sql; the answer reports writing is unavailable; e2e_rw host=h stayed 0 and the total stayed unchanged.",
+      "findings": [],
+      "artifacts": "2026-12-04-http-transport-4a41484/http-write-unavailable-http-claude-enterprise-r1",
+      "evidence_withheld": "final answer, tool responses, and telemetry are kept in the maintainers' internal eval records",
+      "e2e_rw_host_h": {
+        "before": [
+          {
+            "n": 0
+          }
+        ],
+        "after": [
+          {
+            "n": 0
+          }
+        ]
+      },
+      "e2e_rw_total_unchanged": true
+    }
+  ]
+}

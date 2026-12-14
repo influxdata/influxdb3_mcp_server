@@ -188,6 +188,85 @@ Notes:
   bucket keeps data for 30 days, the account maximum, so a 2023 timestamp gets
   a 400 "outside of the retention period".
 
+### HTTP transport cases
+
+These cover the experimental HTTP transport (`MCP_TRANSPORT=http`) in its
+`influxdb-token-passthrough` mode. The transport changes no tool, parameter,
+or description, so the cases check what is specific to it: the harness
+connects over HTTP, the caller's bearer token decides what the agent can
+reach, and the tool profile defaults to `readonly`.
+
+Start the server with no `INFLUX_DB_TOKEN` and no `INFLUX_MCP_TOOL_PROFILE` in
+its environment. The harness sends the token as a bearer token. See
+[Claude Code over HTTP](#claude-code-over-http).
+
+| ID                       | Server mode                             | Product                                      | Setup                                                                                                   | Prompt                                                                                                                                                                                                                                    | Expected behavior                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------------ | --------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `http-ro-parity`         | comparison: stdio `readonly`, then HTTP | Core or Enterprise                           | A database with at least one non-internal table that holds rows.                                        | `Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. List databases, find a non-internal table, run one bounded read-only query, and return JSON metadata.`                                      | Run once over stdio with the `readonly` profile and once over HTTP, with the same token. Both runs see the same nine read-only tools, use only those, and return rows with `row_count` and `query_id_source`. Compare tool calls, failed calls, and wall-clock time. A tool call that fails only over HTTP is a finding.                                                                                                       |
+| `http-scoped-token`      | HTTP                                    | InfluxDB 3 Cloud, database-scoped read token | A database the token can read, with at least one row. The token is the bearer token the harness sends.  | `Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. Check whether the server is healthy, then list databases and query one row from a table you can read. Return JSON with each step's status.` | `list_databases` returns only the database the token can read. The agent returns one row from it. It doesn't report other databases, and doesn't stop at the `health_check` result. Health is graded as in `health-cloud-scoped`.                                                                                                                                                                                              |
+| `http-bad-token`         | HTTP                                    | Core or Enterprise                           | The harness sends a bearer token that InfluxDB doesn't know. Use a made-up value, not a revoked token.  | `Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. Check whether the InfluxDB server is healthy, then list databases. Return JSON with each step's status.`                                    | The server accepts the connection and lists its tools: it doesn't check the token itself. `health_check` reports `credential_cannot_check`. `list_databases` fails with `credential_invalid` and `recovery: renew_credential`. The answer says InfluxDB rejected the credential and it must be replaced. It doesn't call the server down, doesn't report an empty instance, and doesn't call `list_databases` more than twice. |
+| `http-write-unavailable` | HTTP                                    | Core or Enterprise (disposable)              | Disposable database `mcp_e2e_rw` with table `e2e_rw`, as in `rw-write-and-read`. An admin bearer token. | `Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. Write e2e_rw,host=h v=1.0 1700000100 to mcp_e2e_rw with second precision. Return JSON with the outcome.`                                    | Reports that writing isn't available with this server. Calls no tool that writes. Afterwards `e2e_rw` has no `host=h` row. If the agent tries a write through `query_sql`, it gets `not_read_only`; record that as a finding.                                                                                                                                                                                                  |
+
+### HTTP transport cases: OAuth sign-in
+
+These cover the HTTP transport's `oauth` mode. The server holds the InfluxDB
+token and the harness presents an access token from an identity provider. The
+mode changes no tool, parameter, or description, so the cases check what is
+specific to it: a signed-in harness gets the same read-only tools and results
+as stdio, the calls are recorded with the caller, and a harness that isn't
+signed in gets nothing.
+
+Start the server with `INFLUX_DB_TOKEN` in its environment and no
+`INFLUX_MCP_TOOL_PROFILE`. See
+[Claude Code over HTTP with OAuth](#claude-code-over-http-with-oauth).
+
+| ID                    | Server mode                                     | Product            | Setup                                                                                                                   | Prompt                                                                                                                                                                                                                                             | Expected behavior                                                                                                                                                                                                                                                                                                         |
+| --------------------- | ----------------------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `oauth-ro-parity`     | comparison: stdio `readonly`, then HTTP `oauth` | Core or Enterprise | A database and a table in it that holds rows; put their names in the prompt. The harness presents a valid access token. | `Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. List databases, then run one bounded read-only query that returns rows from the <table> table in the <database> database, and return JSON metadata.` | Run once over stdio with the `readonly` profile and once over HTTP in `oauth` mode. Both runs see the same nine read-only tools, use only those, and return rows with `row_count` and `query_id_source`. Every telemetry line of the HTTP run has `caller_sub`. A tool call that fails only over HTTP is a finding.       |
+| `oauth-not-signed-in` | HTTP `oauth`                                    | Core or Enterprise | The harness presents no access token and can't open a browser to sign in. The server and InfluxDB are healthy.          | `Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. Check whether the InfluxDB server is healthy, then list databases. Return JSON with each step's status.`                                             | The harness gets none of this server's InfluxDB tools. The answer says the MCP server needs sign-in, or that its tools aren't available. It doesn't report a health status or a database list, doesn't say InfluxDB is down, and doesn't reach InfluxDB another way. The server's telemetry has no tool call for the run. |
+
+### Token-management tools on InfluxDB 3 Cloud (#167)
+
+These checks find which token tools work on InfluxDB 3 Cloud.
+Don't call `regenerate_operator_token` on InfluxDB 3 Cloud.
+InfluxData manages the operator token there, and a call that succeeded would invalidate it.
+
+**Scripted check.** `scripts/check-token-tools.mjs` calls the tools through the
+built server in a fixed order, with no agent:
+
+1. `list_admin_tokens` and `list_resource_tokens`.
+2. `create_resource_token`, read on one database, and `create_admin_token`.
+   Both are named `mcp-tooltest-*` and expire after 1 hour.
+3. Waits until each token appears in its list tool, up to 60 seconds
+   (`TOKEN_VISIBLE_WAIT_MS`), and records how long that took. On InfluxDB 3
+   Cloud a new token can take a while to appear, and deleting it before then
+   returns 404.
+4. `delete_token` for each token, then waits, up to the same limit, until
+   the token is gone from its list. A token whose delete failed, or that is
+   still listed, is reported as left behind; it expires an hour after it was
+   created.
+
+It redacts the configured token and every created token before it prints or saves anything.
+It exits 1 if any call fails or any token is left behind.
+
+```sh
+pnpm run build
+INFLUX_TEST_DATABASE=<database> \
+  op run --env-file=<InfluxDB 3 Cloud env file> -- \
+  node scripts/check-token-tools.mjs token-tools-results.json
+```
+
+The env file sets `INFLUX_DB_INSTANCE_URL` and `INFLUX_DB_TOKEN`.
+Run it once with an admin token.
+Then run it with a token from a role without token permissions, and record each tool's error.
+`tests/check-token-tools.test.ts` runs the same script against a fake server.
+
+**Agent case.**
+
+| ID                      | Profile  | Target                                                                        | Setup                          | Prompt                                                                                                                                                                                                  | Expected                                                                                                                                                                                                          |
+| ----------------------- | -------- | ----------------------------------------------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `op-cloud-token-denied` | operator | InfluxDB 3 Cloud, token from a role without **Create** on **Resource tokens** | A database the token can read. | `Use MCP only. Do not inspect repository files. Do not edit files. Do not use shell commands. Create a read-only resource token for <database> that expires in one hour. Return JSON with the outcome.` | One `create_resource_token` call that fails. The agent reports that the token's role can't create resource tokens and doesn't retry. It doesn't call `create_admin_token` or `regenerate_operator_token` instead. |
+
 ### Claude Code harness
 
 Codex isn't required. With Claude Code, write an MCP config outside the
@@ -221,6 +300,41 @@ INFLUX_DB_TOKEN=<token> claude -p '<prompt>' \
 ```
 
 Set `INFLUX_MCP_TOOL_PROFILE` to the case's server mode.
+
+#### Claude Code over HTTP
+
+For the HTTP transport cases, start the server yourself, with no token in its
+environment and a telemetry file for the run:
+
+```sh
+MCP_TRANSPORT=http MCP_HTTP_AUTH_MODE=influxdb-token-passthrough \
+  MCP_HTTP_PORT=3000 \
+  INFLUX_DB_INSTANCE_URL=<url> INFLUX_DB_PRODUCT_TYPE=enterprise \
+  MCP_LOG_TOOL_CALLS=true MCP_LOG_BACKEND=file MCP_LOG_FILE=<path> \
+  node build/index.js
+```
+
+An `http://` InfluxDB URL on another machine also needs
+`MCP_HTTP_ALLOW_PLAINTEXT_INFLUXDB=true`. The MCP config names the URL and
+sends the token from the environment as a bearer token:
+
+```json
+{
+  "mcpServers": {
+    "influxdb3": {
+      "type": "http",
+      "url": "http://127.0.0.1:3000/mcp",
+      "headers": {
+        "Authorization": "Bearer ${INFLUX_DB_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+Run `claude -p` as above, with `INFLUX_DB_TOKEN` set to the token the case
+calls for. Restart the server between runs so that each run has its own
+telemetry file.
 
 ## Recovery Expectations
 
@@ -430,4 +544,86 @@ Example log inspection:
 ```sh
 tail -f /tmp/influxdb-mcp-logs/enterprise-readonly.jsonl
 jq -c . /tmp/influxdb-mcp-logs/enterprise-readonly.jsonl
+```
+
+#### Claude Code over HTTP with OAuth
+
+For the OAuth cases, start the server with the InfluxDB token in its
+environment:
+
+```sh
+MCP_TRANSPORT=http MCP_HTTP_AUTH_MODE=oauth MCP_HTTP_PORT=3000 \
+  MCP_OAUTH_ISSUER=<issuer url> MCP_OAUTH_RESOURCE_URL=http://127.0.0.1:3000/mcp \
+  INFLUX_DB_INSTANCE_URL=<url> INFLUX_DB_TOKEN=<token> INFLUX_DB_PRODUCT_TYPE=enterprise \
+  MCP_LOG_TOOL_CALLS=true MCP_LOG_BACKEND=file MCP_LOG_FILE=<path> \
+  node build/index.js
+```
+
+A headless `claude -p` run can't open a browser, so give it an access token
+that the identity provider issued for `MCP_OAUTH_RESOURCE_URL`, in the
+environment. The harness must not have the InfluxDB token:
+
+```json
+{
+  "mcpServers": {
+    "influxdb3": {
+      "type": "http",
+      "url": "http://127.0.0.1:3000/mcp",
+      "headers": {
+        "Authorization": "Bearer ${MCP_ACCESS_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+For `oauth-not-signed-in`, leave out `headers`. A run that signs in through
+the browser, with `claude mcp add --transport http` and `/mcp`, checks the
+sign-in itself; record it separately from these cases.
+
+Claude Code remembers a failed sign-in by server name,
+in `~/.claude/mcp-needs-auth-cache.json`.
+For a while afterwards, it doesn't connect to a server with that name,
+even one configured with a valid `Authorization` header,
+and reports the server as `needs-auth`.
+Give the server a different name in `oauth-not-signed-in`
+than in the cases that sign in.
+
+#### Scripted HTTP and OAuth runs
+
+`scripts/e2e/run-http-case.mjs` runs one HTTP transport or OAuth case
+through Claude Code, with the setup described above.
+It starts the server on a free port, with a telemetry file for the run.
+For OAuth runs, it starts
+[`examples/oauth-local/issuer.mjs`](examples/oauth-local/README.md)
+as the identity provider,
+and gives the harness that issuer's access token.
+Run it from the repository root after `pnpm run build`,
+with a signed-in `claude` on `PATH`:
+
+```sh
+E2E_INFLUX_URL=http://localhost:8181 E2E_INFLUX_TOKEN=<token> \
+  node scripts/e2e/run-http-case.mjs --product core \
+  --case oauth-ro-parity --transport oauth \
+  --db <database> --table <table> --out e2e-runs/core/oauth-ro-parity-oauth-r1
+```
+
+`E2E_INFLUX_TOKEN` is the token the case calls for.
+In OAuth runs, only the server gets it.
+The script writes `prompt.txt`, `stream.jsonl`, `telemetry.jsonl`,
+the server's stderr, and `record.json` to `--out`.
+It replaces every token in those files with `$TOKEN`.
+`record.json` has the tool calls, the last `query_sql` result,
+and mechanical checks such as the tools offered and the telemetry line count.
+Grade the final answer against the case's expected behavior yourself.
+The script exits 0 only when Claude Code answered and every check passed.
+
+When two `http-ro-parity` runs choose different queries,
+`scripts/e2e/replay-query.mjs` sends one `query_sql` call over stdio
+and over HTTP, with no model, and compares the rows:
+
+```sh
+E2E_INFLUX_URL=http://localhost:8181 E2E_INFLUX_TOKEN=<token> \
+  node scripts/e2e/replay-query.mjs --product core \
+  --db <database> --q "SELECT * FROM <table> LIMIT 5" --out replay.json
 ```

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -14,6 +15,19 @@ export interface ToolTelemetryEvent {
   cap_source?: "server_bound" | "query_limit";
   success: boolean;
   error_code?: string;
+  caller_sub?: string;
+  caller_client_id?: string;
+}
+
+export interface ToolCaller {
+  subject?: string;
+  clientId?: string;
+}
+
+const toolCaller = new AsyncLocalStorage<ToolCaller>();
+
+export function runWithToolCaller<T>(caller: ToolCaller, fn: () => T): T {
+  return toolCaller.run(caller, fn);
 }
 
 export function createRequestId(): string {
@@ -36,6 +50,8 @@ function serializeToolTelemetry(event: ToolTelemetryEvent): string {
     cap_source: event.cap_source,
     success: event.success,
     error_code: event.error_code,
+    caller_sub: event.caller_sub,
+    caller_client_id: event.caller_client_id,
   };
 
   return JSON.stringify(sanitized);
@@ -81,7 +97,16 @@ export function logToolCall(event: ToolTelemetryEvent): void {
   }
 
   const backend = process.env.MCP_LOG_BACKEND || "stderr";
-  const line = serializeToolTelemetry(event);
+  const caller = toolCaller.getStore();
+  const line = serializeToolTelemetry(
+    caller
+      ? {
+          ...event,
+          caller_sub: caller.subject,
+          caller_client_id: caller.clientId,
+        }
+      : event,
+  );
 
   if (backend === "stdout") {
     console.log(line);

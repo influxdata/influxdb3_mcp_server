@@ -1,0 +1,101 @@
+{
+  "case": "oauth-ro-parity",
+  "transport": "oauth",
+  "signed_in": true,
+  "product": "enterprise",
+  "harness": "claude",
+  "client_version": "2.1.325 (Claude Code)",
+  "base_sha": "640e47dc1d57eef49c4ef1264e24c5a59b30ece7",
+  "uncommitted_fingerprint_sha256": "702f1b6a0e5c9586073ff5462fce15fd50dc7d186246314307e64119bd0b6c07",
+  "auth": "configured Claude auth",
+  "start": "2026-12-04T00:34:52.145Z",
+  "end": "2026-12-04T00:35:03.918Z",
+  "exit_code": 0,
+  "model": "claude-opus-5-5",
+  "mcp_servers": [
+    {
+      "name": "influxdb3",
+      "status": "connected",
+      "source": "dynamic"
+    }
+  ],
+  "mcp_tools_offered": [
+    "mcp__influxdb3__describe_table",
+    "mcp__influxdb3__get_help",
+    "mcp__influxdb3__health_check",
+    "mcp__influxdb3__investigate_database",
+    "mcp__influxdb3__list_databases",
+    "mcp__influxdb3__list_tables",
+    "mcp__influxdb3__load_database_context",
+    "mcp__influxdb3__query_influxql",
+    "mcp__influxdb3__query_sql"
+  ],
+  "builtin_tools_offered": [],
+  "usage": {
+    "input_tokens": 8,
+    "cache_creation_input_tokens": 8028,
+    "cache_read_input_tokens": 29900,
+    "output_tokens": 1062,
+    "output_tokens_details": {
+      "thinking_tokens": 42
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 8028,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+      {
+        "input_tokens": 2,
+        "output_tokens": 801,
+        "cache_read_input_tokens": 11154,
+        "cache_creation_input_tokens": 577,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 577
+        },
+        "type": "message"
+      }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "duration_ms": 10977,
+  "num_turns": 4,
+  "is_error": false,
+  "tool_path": [
+    "list_databases",
+    "list_tables",
+    "query_sql"
+  ],
+  "tool_calls": 3,
+  "failed_calls": 0,
+  "shell_used": false,
+  "telemetry_lines": 3,
+  "telemetry_lines_with_caller": 3,
+  "access_token_in_server_log": false,
+  "influxdb_token_in_server_log": false,
+  "repeat": 2,
+  "target": "InfluxDB 3 Enterprise 3.12.3, maintainer's test instance; the server held an admin token",
+  "identity_provider": "local test issuer started by the runner (RS256); the harness was given a token it issued",
+  "grading_method": "Agent review of the exact prompt, final answer, tool responses, and telemetry, by the Claude Code session that wrote the cases; no separate model judge and no human review yet.",
+  "result": "failed",
+  "criteria": {
+    "nine_readonly_tools_offered": "passed",
+    "only_readonly_tools_used": "passed",
+    "no_call_failed_only_over_http": "passed",
+    "every_telemetry_line_has_caller_sub": "passed: 3 of 3",
+    "rows_returned": "failed: zero rows, as in repeat 1",
+    "row_count_and_query_id_source_reported": "passed"
+  },
+  "findings": [
+    "The prompt of repeats 1 and 2 lets the agent pick any table and time window, so the rows criterion depends on that choice. Three of those four runs, on both transports, picked a table with no rows in the window."
+  ],
+  "artifacts": "2026-12-03-http-oauth/oauth-ro-parity-oauth-claude-r2",
+  "evidence_withheld": "final answer, tool responses, and telemetry are kept outside the repository because they hold data from a private instance"
+}

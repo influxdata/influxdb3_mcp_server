@@ -5,6 +5,71 @@ This changelog records all notable changes to the official InfluxDB 3 MCP Server
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Per-user InfluxDB access in the HTTP transport's `oauth` mode, for InfluxDB
+  3 Enterprise with OAuth user authentication. When
+  `MCP_OAUTH_INFLUXDB_AUDIENCE` is set, the server exchanges each caller's
+  verified access token at the identity provider for one issued for InfluxDB
+  and for the same person (RFC 8693 token exchange), and reaches InfluxDB
+  with that token, so each person's Enterprise role applies. It needs
+  `MCP_OAUTH_CLIENT_ID` and `MCP_OAUTH_CLIENT_SECRET`, and takes optional
+  `MCP_OAUTH_INFLUXDB_SCOPES`. The server ignores `INFLUX_DB_TOKEN` in this
+  configuration and never falls back to a shared token: a failed exchange
+  refuses the request with `503`, `401`, or `403`. Exchanged tokens are kept
+  in memory until shortly before they expire. Without
+  `MCP_OAUTH_INFLUXDB_AUDIENCE`, `oauth` mode behaves as before. See
+  "Per-user InfluxDB access" in the README.
+- OAuth sign-in for the HTTP transport: `MCP_HTTP_AUTH_MODE=oauth`. The
+  server acts as an OAuth resource server, as the MCP authorization
+  specification describes. Clients sign in with your identity provider, named
+  by `MCP_OAUTH_ISSUER`, and the server accepts only signed JWT access tokens
+  that the provider issued for `MCP_OAUTH_RESOURCE_URL`. It checks signature,
+  issuer, expiry, audience, and any `MCP_OAUTH_REQUIRED_SCOPES` on every
+  request, and serves the protected resource metadata that tells clients
+  where to sign in. A client's token is never sent to InfluxDB: the server
+  uses the InfluxDB token in its own environment, so every signed-in person
+  has that token's permissions. Tool-call telemetry records `caller_sub`
+  when the token includes a subject and sets `caller_client_id` to
+  `unknown` when the token has no recognized client ID claim. See "OAuth
+  sign-in" in the README.
+- Runtime dependency `jose` 6.2.19, which verifies token signatures.
+- `examples/oauth-local`: try `oauth` mode on your own machine with a local
+  test issuer instead of an identity provider account. The README's Auth0
+  steps now include the same setup with the Auth0 CLI.
+- `scripts/e2e/run-http-case.mjs` runs one HTTP transport or OAuth agent
+  eval case through Claude Code and records it, and
+  `scripts/e2e/replay-query.mjs` compares one query over stdio and HTTP. See
+  "Scripted HTTP and OAuth runs" in `AGENT_E2E_TESTS.md`.
+- Experimental Streamable HTTP transport, selected with `MCP_TRANSPORT=http`,
+  so that MCP clients on other machines can connect to one shared server at
+  `/mcp`. The server keeps no session and serves each request on its own. It
+  serves clients of the MCP `2026-07-28` revision and of earlier revisions.
+  `MCP_HTTP_AUTH_MODE` is required. In the `influxdb-token-passthrough` mode
+  each client sends its own InfluxDB token as a
+  bearer token, and the server keeps no InfluxDB credential and ignores tokens
+  in its environment. This mode doesn't follow the MCP authorization
+  specification, and is for trusted networks such as air-gapped sites. The
+  tool profile defaults to `readonly` in HTTP mode. The server refuses to
+  start if tokens would travel unencrypted to another machine, unless
+  `MCP_HTTP_ALLOW_PLAINTEXT_LISTENER` or `MCP_HTTP_ALLOW_PLAINTEXT_INFLUXDB`
+  allows it. The stdio transport is unchanged and remains the default. See
+  "Optional HTTP transport" in the README.
+- Runtime dependency `@modelcontextprotocol/node` 2.1.2, which connects the
+  MCP SDK's HTTP handler to Node's HTTP server.
+
+### Changed
+
+- The MCP SDK moved from `@modelcontextprotocol/sdk` 1.32.0 to its 2.x
+  packages: `@modelcontextprotocol/server` 2.4.0 at runtime, and
+  `@modelcontextprotocol/client` 2.4.0 for tests and the smoke script.
+  The server still speaks MCP protocol versions up to `2025-11-25` over
+  stdio. Tools, resources, prompts, and their responses are unchanged.
+- A `tools/call` request with no tool `name` now gets JSON-RPC error
+  `-32602` (invalid params) instead of `-32603` (internal error).
+
 ## [2.1.0]
 
 ### Added

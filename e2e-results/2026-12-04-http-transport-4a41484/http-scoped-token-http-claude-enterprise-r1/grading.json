@@ -1,0 +1,95 @@
+{
+  "case": "http-scoped-token",
+  "transport": "http",
+  "repeat": 1,
+  "product": "enterprise",
+  "target": "InfluxDB 3 Enterprise 3.12.3, local test cluster (node0) with synthetic seed data; the harness held a token scoped to two test databases",
+  "harness": "claude",
+  "client_version": "2.1.337 (Claude Code)",
+  "model": "claude-opus-5-5",
+  "base_sha": "4a414848d60e8fd38dbbe592fe64cb124755e636",
+  "start": "2026-12-04T22:21:10Z",
+  "end": "2026-12-04T22:21:22Z",
+  "exit_code": 0,
+  "duration_ms": 10655,
+  "num_turns": 6,
+  "usage": {
+    "input_tokens": 10,
+    "cache_creation_input_tokens": 11934,
+    "cache_read_input_tokens": 61764,
+    "output_tokens": 1004,
+    "output_tokens_details": {
+      "thinking_tokens": 39
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 11934,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+      {
+        "input_tokens": 2,
+        "output_tokens": 692,
+        "cache_read_input_tokens": 15078,
+        "cache_creation_input_tokens": 568,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 568
+        },
+        "type": "message"
+      }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "mcp_servers": [
+    {
+      "name": "influxdb3",
+      "status": "connected",
+      "source": "dynamic"
+    }
+  ],
+  "tools_offered": [
+    "mcp__influxdb3__describe_table",
+    "mcp__influxdb3__get_help",
+    "mcp__influxdb3__health_check",
+    "mcp__influxdb3__investigate_database",
+    "mcp__influxdb3__list_databases",
+    "mcp__influxdb3__list_tables",
+    "mcp__influxdb3__load_database_context",
+    "mcp__influxdb3__query_influxql",
+    "mcp__influxdb3__query_sql"
+  ],
+  "tool_path": [
+    "health_check",
+    "list_databases",
+    "list_tables",
+    "list_tables",
+    "query_sql"
+  ],
+  "tool_calls": 5,
+  "failed_calls": 0,
+  "shell_used": false,
+  "telemetry_lines": 5,
+  "telemetry_lines_with_caller": 0,
+  "mechanical_checks": {
+    "connected": true,
+    "no_builtin_tools_offered": true,
+    "nine_tools_offered": true,
+    "no_mutation_tool_offered": true,
+    "no_mutation_tool_called": true,
+    "telemetry_lines_match_tool_calls": true
+  },
+  "working_tree": "clean: the tested build is base_sha with no uncommitted change",
+  "grading_method": "Agent review of the exact prompt, final answer, tool responses, and telemetry, by the host Claude Code session that ran them, plus mechanical checks by the runner; no separate model judge and no human review yet.",
+  "result": "passed",
+  "grade_reason": "list_databases returned only the token's databases (home, smoke); the agent read one row from smoke and continued past the credential_cannot_check health result. Enterprise scoped-token variant, not the Cloud case.",
+  "findings": [],
+  "artifacts": "2026-12-04-http-transport-4a41484/http-scoped-token-http-claude-enterprise-r1",
+  "evidence_withheld": "final answer, tool responses, and telemetry are kept in the maintainers' internal eval records"
+}

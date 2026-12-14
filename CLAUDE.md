@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What This Is
 
-An MCP (Model Context Protocol) server for InfluxDB 3. It exposes tools, resources, and prompts that let MCP clients (Claude Desktop, etc.) query, write, and manage InfluxDB instances over stdio. Supports five InfluxDB product types: `core`, `enterprise`, `cloud-dedicated`, `cloud-serverless`, `clustered`.
+An MCP (Model Context Protocol) server for InfluxDB 3. It exposes tools, resources, and prompts that let MCP clients (Claude Desktop, etc.) query, write, and manage InfluxDB instances over stdio, or over Streamable HTTP when `MCP_TRANSPORT=http` (experimental). Supports five InfluxDB product types: `core`, `enterprise`, `cloud-dedicated`, `cloud-serverless`, `clustered`.
 
 ## Commands
 
@@ -33,7 +33,10 @@ rules per product type.
 ### Layers
 
 ```
-src/index.ts                    ← Entry point: stdio transport
+src/index.ts                    ← Entry point: stdio transport (default), or HTTP when MCP_TRANSPORT=http
+src/http-server.ts              ← Streamable HTTP transport: no sessions; each request gets its own server and services. MCP_HTTP_AUTH_MODE picks how callers are checked
+src/http-oauth.ts               ← oauth mode: verifies access tokens from the operator's identity provider, serves the protected resource metadata
+src/http-token-exchange.ts      ← oauth mode with MCP_OAUTH_INFLUXDB_AUDIENCE: exchanges a caller's verified token for one issued for InfluxDB and that person (Enterprise only), caches it in memory
 src/server/index.ts             ← Server factory: config → services → MCP handlers
 src/config.ts                   ← Env loading + validation (per product type)
 src/services/                   ← Domain logic
@@ -49,7 +52,7 @@ src/services/                   ← Domain logic
   write.service.ts              ← Line protocol writes
   line-protocol.ts              ← Line protocol parsing (records, explicit timestamps)
   error-resolution.service.ts   ← Turns any thrown error into an OperationError envelope
-  telemetry.service.ts          ← Tool-call telemetry lines (stderr or file)
+  telemetry.service.ts          ← Tool-call telemetry lines (stderr or file); adds the verified caller in HTTP oauth mode
   database-management.service.ts
   token-management.service.ts   ← Core/Enterprise token CRUD
   cloud-token-management.service.ts ← Cloud Dedicated/Clustered token CRUD
