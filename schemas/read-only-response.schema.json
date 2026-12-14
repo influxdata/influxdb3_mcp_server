@@ -28,7 +28,7 @@
       }
     },
     "completeness": {
-      "description": "complete: every row the query selects was returned. capped: a row bound cut the result; cap and cap_source say which. interrupted: the server failed after rows began to arrive; rows holds those received.",
+      "description": "complete: every row the query selects was returned. capped: a row or size bound cut the result; cap and cap_source say which. interrupted: the server failed after rows began to arrive; rows holds those received.",
       "enum": ["complete", "capped", "interrupted"]
     },
     "querySuccess": {
@@ -102,7 +102,7 @@
               "minimum": 0
             },
             "cap_source": {
-              "enum": ["server_bound", "query_limit"]
+              "enum": ["server_bound", "query_limit", "size_bound"]
             }
           },
           "if": {

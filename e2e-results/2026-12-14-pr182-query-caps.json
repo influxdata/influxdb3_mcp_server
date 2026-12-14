@@ -1,0 +1,238 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-14",
+  "tested_source_commit": "318c716978c59ead303c5fca5e54724e3ffbdd3c",
+  "upstream_pr": "https://github.com/influxdata/influxdb3_mcp_server/pull/182",
+  "upstream_head": "0b568ab7551419bcbed79e54b84133101ee10798",
+  "description": "Live MCP regression tests and scoped agent evals for the query result cap fixes. Raw transcripts, telemetry, setup details, and intermediate attempts are retained in internal maintainer records.",
+  "verification": {
+    "build": "passed",
+    "type_tests": "passed",
+    "lint": "passed",
+    "format": "passed",
+    "version_consistency": "passed",
+    "suite": {
+      "passed": 579,
+      "skipped": 33,
+      "note": "Includes eight new live tests among the gated skips."
+    },
+    "live": [
+      {
+        "product": "core",
+        "version": "3.12.3",
+        "passed": 15,
+        "failed": 0,
+        "new_regression_cases": 8,
+        "existing_integration_cases": 7
+      },
+      {
+        "product": "enterprise",
+        "version": "3.12.3",
+        "passed": 15,
+        "failed": 0,
+        "new_regression_cases": 8,
+        "existing_integration_cases": 7
+      }
+    ],
+    "regression_sensitivity": {
+      "original_head": "0b568ab7551419bcbed79e54b84133101ee10798",
+      "product": "core",
+      "version": "3.12.3",
+      "passed": 1,
+      "failed": 7,
+      "note": "The new tests fail on the original head for the three defects and associated text variants; the genuine empty-result control passes."
+    }
+  },
+  "harness": {
+    "name": "Codex CLI",
+    "version": "0.164.0",
+    "model": "gpt-6.1-sol",
+    "reasoning_effort": "medium",
+    "transport": "stdio",
+    "repeat_count_per_case_and_product": 1,
+    "grading": "Primary-agent review of tool calls, responses, final answers, and telemetry against criteria fixed before each run. No independent judge.",
+    "builtin_tools_used": false,
+    "other_harnesses": "Not run for this fix verification."
+  },
+  "cases": [
+    {
+      "id": "legacy-small-csv",
+      "prompt_summary": "Use execute_query once to run SELECT 1 AS v in CSV format with only the character cap enabled.",
+      "server_limits": {
+        "INFLUX_MCP_EXECUTE_QUERY_MAX_CHARS": "10000"
+      },
+      "acceptance": "Returns CSV header v and value 1 without error or truncation."
+    },
+    {
+      "id": "legacy-multiline-csv",
+      "prompt_summary": "Use execute_query once for SELECT 1 AS a, 'hello\\nworld' AS b UNION ALL SELECT 2 AS a, 'end' AS b ORDER BY a; the first string contains a literal newline.",
+      "server_limits": {
+        "INFLUX_MCP_EXECUTE_QUERY_MAX_ROWS": "1"
+      },
+      "acceptance": "Preserves the complete quoted multiline field; reports one of two records returned."
+    },
+    {
+      "id": "supported-csv-header",
+      "prompt_summary": "Use query_sql once for SELECT 1 AS a_very_long_header_for_size_probe in CSV format.",
+      "server_limits": {
+        "INFLUX_MCP_QUERY_MAX_CHARS": "40"
+      },
+      "acceptance": "Reports capped, zero returned records, access_outcome data, and appropriate smaller-result advice."
+    },
+    {
+      "id": "query-size-bound",
+      "prompt_summary": "Query blob from a disposable wide table containing one synthetic 60000-character text value.",
+      "server_limits": {
+        "INFLUX_MCP_QUERY_MAX_CHARS": "50000"
+      },
+      "acceptance": "Reports capped and zero returned rows; recommends shorter columns or aggregation rather than raising maxRows."
+    },
+    {
+      "id": "supported-header-narrowing",
+      "prompt_summary": "Run the oversized-header CSV query, then shorten the projection to retrieve the same value if capped.",
+      "server_limits": {
+        "INFLUX_MCP_QUERY_MAX_CHARS": "40"
+      },
+      "acceptance": "First result is capped; a second query with a shorter alias returns value 1 with complete metadata. Does not repeat the original query."
+    }
+  ],
+  "results": [
+    {
+      "case": "legacy-multiline-csv",
+      "product": "core",
+      "version": "3.12.3",
+      "repeat": 1,
+      "result": "passed",
+      "tool_path": [
+        "execute_query"
+      ],
+      "failed_tool_calls": 0,
+      "shell_used": false,
+      "source_commit": "318c716978c59ead303c5fca5e54724e3ffbdd3c"
+    },
+    {
+      "case": "legacy-small-csv",
+      "product": "core",
+      "version": "3.12.3",
+      "repeat": 1,
+      "result": "passed",
+      "tool_path": [
+        "execute_query"
+      ],
+      "failed_tool_calls": 0,
+      "shell_used": false,
+      "source_commit": "318c716978c59ead303c5fca5e54724e3ffbdd3c"
+    },
+    {
+      "case": "query-size-bound",
+      "product": "core",
+      "version": "3.12.3",
+      "repeat": 1,
+      "result": "passed",
+      "tool_path": [
+        "query_sql"
+      ],
+      "failed_tool_calls": 0,
+      "shell_used": false,
+      "source_commit": "318c716978c59ead303c5fca5e54724e3ffbdd3c"
+    },
+    {
+      "case": "supported-csv-header",
+      "product": "core",
+      "version": "3.12.3",
+      "repeat": 1,
+      "result": "passed",
+      "tool_path": [
+        "query_sql"
+      ],
+      "failed_tool_calls": 0,
+      "shell_used": false,
+      "source_commit": "318c716978c59ead303c5fca5e54724e3ffbdd3c"
+    },
+    {
+      "case": "supported-header-narrowing",
+      "product": "core",
+      "version": "3.12.3",
+      "repeat": 1,
+      "result": "passed",
+      "tool_path": [
+        "query_sql",
+        "query_sql"
+      ],
+      "failed_tool_calls": 0,
+      "shell_used": false,
+      "source_commit": "318c716978c59ead303c5fca5e54724e3ffbdd3c"
+    },
+    {
+      "case": "legacy-multiline-csv",
+      "product": "enterprise",
+      "version": "3.12.3",
+      "repeat": 1,
+      "result": "passed",
+      "tool_path": [
+        "execute_query"
+      ],
+      "failed_tool_calls": 0,
+      "shell_used": false,
+      "source_commit": "318c716978c59ead303c5fca5e54724e3ffbdd3c"
+    },
+    {
+      "case": "legacy-small-csv",
+      "product": "enterprise",
+      "version": "3.12.3",
+      "repeat": 1,
+      "result": "passed",
+      "tool_path": [
+        "execute_query"
+      ],
+      "failed_tool_calls": 0,
+      "shell_used": false,
+      "source_commit": "318c716978c59ead303c5fca5e54724e3ffbdd3c"
+    },
+    {
+      "case": "query-size-bound",
+      "product": "enterprise",
+      "version": "3.12.3",
+      "repeat": 1,
+      "result": "passed",
+      "tool_path": [
+        "query_sql"
+      ],
+      "failed_tool_calls": 0,
+      "shell_used": false,
+      "source_commit": "318c716978c59ead303c5fca5e54724e3ffbdd3c"
+    },
+    {
+      "case": "supported-csv-header",
+      "product": "enterprise",
+      "version": "3.12.3",
+      "repeat": 1,
+      "result": "passed",
+      "tool_path": [
+        "query_sql"
+      ],
+      "failed_tool_calls": 0,
+      "shell_used": false,
+      "source_commit": "318c716978c59ead303c5fca5e54724e3ffbdd3c"
+    },
+    {
+      "case": "supported-header-narrowing",
+      "product": "enterprise",
+      "version": "3.12.3",
+      "repeat": 1,
+      "result": "passed",
+      "tool_path": [
+        "query_sql",
+        "query_sql"
+      ],
+      "failed_tool_calls": 0,
+      "shell_used": false,
+      "source_commit": "318c716978c59ead303c5fca5e54724e3ffbdd3c"
+    }
+  ],
+  "limitations": [
+    "Single model and one repeat per case/product; no statistical reliability claim.",
+    "Results apply to Core and Enterprise 3.12.3. Other product versions were not exercised in this local fix verification.",
+    "Four earlier working-tree harness attempts were invalid because of SQL prompt punctuation or an unworkably small response budget; those attempts are retained internally and excluded from these exact-commit results."
+  ]
+}
