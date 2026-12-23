@@ -18,7 +18,23 @@ Publishing to npm and Docker Hub is automated by
 published. Both jobs are gated behind a protected GitHub Environment
 (`npm-publish`, `docker-publish`) — nothing publishes until the assigned
 reviewer approves that job in the Actions tab. There are no manual
-`pnpm publish` / `docker push` steps; don't run them by hand.
+`npm publish` / `docker push` steps; don't run them by hand.
+
+## npm trusted publisher
+
+The npm job signs in with GitHub OIDC. There is no npm token.
+The package's settings on npmjs.com need a GitHub Actions trusted publisher
+with these exact, case-sensitive values:
+
+- Organization or user: `influxdata`
+- Repository: `influxdb3_mcp_server`
+- Workflow filename: `release-publish.yml`
+- Environment name: `npm-publish`
+- Allowed actions: select `npm publish`. The default allows only staged publishing.
+
+A new trusted publisher expires unless its first publish succeeds within 2 days,
+so add it when the release is ready. npm doesn't check the values until then.
+See the [npm documentation](https://docs.npmjs.com/trusted-publishers).
 
 ## Steps
 

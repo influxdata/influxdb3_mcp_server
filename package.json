@@ -7,7 +7,7 @@
   "private": false,
   "repository": {
     "type": "git",
-    "url": "https://github.com/influxdata/influxdb3_mcp_server"
+    "url": "git+https://github.com/influxdata/influxdb3_mcp_server.git"
   },
   "publishConfig": {
     "access": "public"
