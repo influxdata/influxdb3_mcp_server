@@ -76,7 +76,7 @@ Context is optional - proceed with database exploration using available tools.`,
       name: "get_help",
       minimumProfile: "readonly",
       description:
-        "Get help and troubleshooting guidance for InfluxDB operations. Supports specific categories or keyword search.",
+        "Get help and troubleshooting guidance for InfluxDB operations. Call without arguments.",
       inputSchema: {
         type: "object",
         properties: {},
