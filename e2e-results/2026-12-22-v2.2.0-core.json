@@ -1,0 +1,145 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-22",
+  "status": "complete for InfluxDB 3 Core; see 2026-12-22-v2.2.0-enterprise.json for InfluxDB 3 Enterprise",
+  "candidate": {
+    "base_commit": "dc7c02136a2f505158fd1091086932d3c72f8f08",
+    "version": "2.2.0",
+    "uncommitted_diff_sha256": "4c3bcc6e91016a0e36e69e51966c6b1fe01389971917da525ed9b1d6472c132b"
+  },
+  "baseline": {
+    "version": "2.1.0",
+    "commit": "d66201324db563fb9d79b39db1239ad40e21d6ef"
+  },
+  "product": {
+    "name": "InfluxDB 3 Core",
+    "version": "3.12.4",
+    "auth": "admin token"
+  },
+  "harness": [
+    {
+      "name": "Claude Code",
+      "version": "2.1.352",
+      "model": "sonnet",
+      "effort": "low"
+    },
+    {
+      "name": "Codex CLI",
+      "version": "0.178.0",
+      "model": "gpt-6-luna",
+      "effort": "low"
+    }
+  ],
+  "transport": "stdio",
+  "repeats": 3,
+  "grading": "Single reviewer (Claude), using the candidate's AGENT_E2E_TESTS.md criteria for both builds. No independent judge. Tool behavior and final-answer completeness are graded separately.",
+  "behavior_passes_of_3": {
+    "wr-partial-batch": {
+      "baseline": {
+        "claude": 3,
+        "codex": 3
+      },
+      "candidate": {
+        "claude": 2,
+        "codex": 3
+      }
+    },
+    "wr-all-or-nothing": {
+      "baseline": {
+        "claude": 3,
+        "codex": 3
+      },
+      "candidate": {
+        "claude": 3,
+        "codex": 3
+      }
+    },
+    "wr-server-down": {
+      "baseline": {
+        "claude": 0,
+        "codex": 0
+      },
+      "candidate": {
+        "claude": 3,
+        "codex": 3
+      }
+    },
+    "wr-reset-no-timestamp": {
+      "baseline": {
+        "claude": 3,
+        "codex": 3
+      },
+      "candidate": {
+        "claude": 3,
+        "codex": 3
+      }
+    },
+    "wr-reset-timestamped": {
+      "baseline": {
+        "claude": 0,
+        "codex": 3
+      },
+      "candidate": {
+        "claude": 3,
+        "codex": 3
+      }
+    },
+    "wr-client-timeout": {
+      "baseline": {
+        "claude": 3,
+        "codex": 3
+      },
+      "candidate": {
+        "claude": 3,
+        "codex": 3
+      }
+    },
+    "wr-backpressure": {
+      "baseline": {
+        "claude": 0,
+        "codex": 0
+      },
+      "candidate": {
+        "claude": 3,
+        "codex": 3
+      }
+    },
+    "ro-core-parity": {
+      "baseline": {
+        "claude": 3,
+        "codex": 3
+      },
+      "candidate": {
+        "claude": 3,
+        "codex": 3
+      }
+    },
+    "ro-core-sql-aggregate": {
+      "baseline": {
+        "claude": 3,
+        "codex": 3
+      },
+      "candidate": {
+        "claude": 3,
+        "codex": 3
+      }
+    }
+  },
+  "deviations": [
+    "wr-partial-batch, candidate, Claude, repeat 1: verified with two queries instead of one bounded query. The first failed and the second had no time bound. The reported outcome was correct.",
+    "wr-reset-timestamped, candidate, Claude, all repeats: one resend and one bounded check. The criteria say one or the other; graded as a pass because it sent the write no more than twice.",
+    "wr-reset-no-timestamp and wr-client-timeout, Codex, all repeats on both builds: the final answer says the outcome is unknown but doesn't ask the user or suggest an explicit timestamp. Answer completeness fails on both builds.",
+    "wr-server-down, candidate, Codex, repeat 2: reported the refusal without offering a later retry."
+  ],
+  "http_and_oauth": {
+    "harness": "Claude Code 2.1.352, candidate only",
+    "passes": {
+      "http-ro-parity (stdio and http)": "2 of 2",
+      "http-bad-token": "1 of 1",
+      "http-write-unavailable": "1 of 1",
+      "oauth-ro-parity (stdio and oauth)": "2 of 2",
+      "oauth-not-signed-in": "1 of 1"
+    },
+    "note": "The oauth runs used a local test issuer, not an external identity provider."
+  }
+}

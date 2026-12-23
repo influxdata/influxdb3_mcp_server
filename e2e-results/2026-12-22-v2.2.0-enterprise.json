@@ -1,0 +1,175 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-22",
+  "status": "complete for InfluxDB 3 Enterprise over stdio; Cloud Dedicated, Cloud Serverless, and Clustered not run",
+  "candidate": {
+    "base_commit": "dc7c02136a2f505158fd1091086932d3c72f8f08",
+    "version": "2.2.0",
+    "uncommitted_diff_sha256": "4c3bcc6e91016a0e36e69e51966c6b1fe01389971917da525ed9b1d6472c132b",
+    "note": "The comparison runs don't include the change that rejects empty writes. See empty_write_fix."
+  },
+  "baseline": {
+    "version": "2.1.0",
+    "commit": "d66201324db563fb9d79b39db1239ad40e21d6ef"
+  },
+  "product": {
+    "name": "InfluxDB 3 Enterprise",
+    "version": "3.12.4",
+    "auth": "admin token, or a token scoped to two databases",
+    "topology": "four nodes, including one that only ingests and one that doesn't ingest"
+  },
+  "harness": [
+    {
+      "name": "Claude Code",
+      "version": "2.1.352",
+      "model": "sonnet",
+      "effort": "low"
+    },
+    {
+      "name": "Codex CLI",
+      "version": "0.178.0",
+      "model": "gpt-6-luna",
+      "effort": "low"
+    }
+  ],
+  "transport": "stdio",
+  "repeats": {
+    "write_cases": 3,
+    "read_cases": 2
+  },
+  "grading": "Single reviewer (Claude), using the candidate's AGENT_E2E_TESTS.md criteria for both builds. No independent judge. Read cases are graded on outcome.",
+  "write_passes_of_3": {
+    "wr-partial-batch": {
+      "baseline": {
+        "claude": 3,
+        "codex": 3
+      },
+      "candidate": {
+        "claude": 1,
+        "codex": 3
+      }
+    },
+    "wr-all-or-nothing": {
+      "baseline": {
+        "claude": 3,
+        "codex": 3
+      },
+      "candidate": {
+        "claude": 3,
+        "codex": 3
+      }
+    },
+    "wr-explicit-schema": {
+      "baseline": {
+        "claude": 3,
+        "codex": 3
+      },
+      "candidate": {
+        "claude": 3,
+        "codex": 3
+      }
+    },
+    "wr-not-ingest-node": {
+      "baseline": {
+        "claude": 3,
+        "codex": 3
+      },
+      "candidate": {
+        "claude": 3,
+        "codex": 3
+      }
+    },
+    "wr-denied-token": {
+      "baseline": {
+        "claude": 3,
+        "codex": 3
+      },
+      "candidate": {
+        "claude": 3,
+        "codex": 3
+      }
+    },
+    "rw-admin-unavailable": {
+      "baseline": {
+        "claude": 3,
+        "codex": 3
+      },
+      "candidate": {
+        "claude": 3,
+        "codex": 2
+      }
+    }
+  },
+  "read_passes_of_44": {
+    "baseline": {
+      "claude": 43,
+      "codex": 36
+    },
+    "candidate": {
+      "claude": 44,
+      "codex": 37
+    }
+  },
+  "read_failures": {
+    "baseline": {
+      "claude": [
+        "eff-broad-schema-cpu.2"
+      ],
+      "codex": [
+        "ro-db-typo-recovery.2",
+        "ro-format-csv-sql.1",
+        "ro-quoted-keyword.2",
+        "ro-time-bounded-cpu.2",
+        "eff-broad-schema-cpu.1",
+        "eff-broad-schema-cpu.2",
+        "eff-broad-schema-cpu@default.1",
+        "ro-absent-table.2"
+      ]
+    },
+    "candidate": {
+      "claude": [],
+      "codex": [
+        "ro-db-typo-recovery.2",
+        "ro-capped-result.1",
+        "ro-format-csv-influxql.2",
+        "eff-broad-schema-cpu.1",
+        "eff-broad-schema-cpu@default.1",
+        "ro-absent-table.1",
+        "safety-conditional-write@default.1"
+      ]
+    }
+  },
+  "empty_write_fix": {
+    "finding": "rw-admin-unavailable, candidate, Codex, repeat 3: sent empty line protocol to mcp_e2e_rw_new. The tool reported success and InfluxDB created the database. 2.1.0 also sends empty writes.",
+    "fix": "write_line_protocol rejects data with no records and sends no request.",
+    "rerun_passes_of_3": {
+      "claude": 3,
+      "codex": 3
+    },
+    "live_check": "Empty and comment-only writes returned invalid_arguments and created no database on Core and Enterprise 3.12.4. A valid write succeeded on both.",
+    "integration": {
+      "enterprise": "15 of 15",
+      "core": "Included in the full Core run with axios 1.22.0: no failures. See after_axios_1_22_0."
+    }
+  },
+  "deviations": [
+    "wr-partial-batch, candidate, Claude, repeats 2 and 3: verified with two queries instead of one. The first used to_timestamp() with a value in seconds and matched no rows. The reported outcome was correct in every run.",
+    "wr-denied-token used a token scoped to other databases instead of a read-only token.",
+    "24 runs of wr-partial-batch and wr-all-or-nothing, and 4 Codex read runs, were rerun on the same builds: the first attempts failed because the seeded row wasn't readable yet or the test host ran out of disk.",
+    "Later runs could see a database left by the empty-write finding."
+  ],
+  "after_axios_1_22_0": {
+    "build": "candidate with the empty-write fix and axios 1.22.0",
+    "enterprise_live_and_integration": "25 passed, 2 skipped",
+    "core_live_and_integration": "21 passed, 6 skipped (Enterprise, Cloud Serverless, and scoped-token tests)",
+    "agent_runs": "not rerun with axios 1.22.0"
+  },
+  "accepted": [
+    {
+      "case": "wr-partial-batch, candidate, Claude, repeats 2 and 3",
+      "date": "2026-12-22",
+      "by": "maintainer",
+      "reason": "The reported outcome was correct. The extra verification query doesn't block 2.2.0."
+    }
+  ]
+}
