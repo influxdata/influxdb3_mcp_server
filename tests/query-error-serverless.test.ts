@@ -127,11 +127,10 @@ describe("v1 /query statement errors returned with HTTP 200", () => {
     expect(error.message).toMatch(
       /bucket 'mybucket' doesn't exist, or it has no DBRP mapping/,
     );
-    expect(error.message).toMatch(/list_databases/);
-    expect(error.message).toMatch(/query_sql/);
-    expect(error.message).toMatch(/POST \/api\/v2\/dbrps/);
-    expect(error.message).toMatch(/retention_policy .*\(required\)/);
-    expect(error.message).toMatch(/default: true/);
+    expect(error.fix).toContain("list_databases");
+    expect(error.fix).toContain("query_sql");
+    expect(error.fix).toContain("ask an operator");
+    expect(error.fix).toContain("no tool to create one");
   });
 
   it("Cloud Serverless: leaves an HTTP error that isn't about the mapping as it is", async () => {

@@ -728,9 +728,12 @@ export class QueryService {
         BUCKET_WITHOUT_DBRP_MAPPING.test(error.message)
       ) {
         throw new OperationError(
-          `${error.message}. Either bucket '${database}' doesn't exist, or it has no DBRP mapping: Cloud Serverless answers InfluxQL through the v1 /query endpoint, which needs one. Check the name with list_databases. Writes through /api/v2/write, which write_line_protocol uses, don't create one. Read the same data with query_sql, which needs no mapping. Or create a default DBRP mapping for the bucket with POST /api/v2/dbrps: database '${database}', a retention_policy such as 'autogen' (required), and default: true.`,
+          `${error.message}. Either bucket '${database}' doesn't exist, or it has no DBRP mapping: Cloud Serverless answers InfluxQL through the v1 /query endpoint, which needs one.`,
           "influxql_bucket_not_mapped",
-          { status: error.status },
+          {
+            status: error.status,
+            fix: "Check the bucket name with list_databases. Use query_sql if SQL is suitable. For InfluxQL, ask an operator to create a default DBRP mapping for the bucket. This server has no tool to create one.",
+          },
         );
       }
       throw error;
