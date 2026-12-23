@@ -572,6 +572,8 @@ export function resolveWriteError(
     return `${refusal}, so nothing was written.${tries}${wait} Don't resend in this turn: report the failure and offer to try again later.`;
   };
   if (
+    // Line-level results take precedence over a temporary HTTP status.
+    !rejectedWrite &&
     status !== undefined &&
     STATUSES_WHERE_SERVER_REJECTED_THE_WRITE.includes(status)
   ) {
