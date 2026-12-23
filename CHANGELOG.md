@@ -5,7 +5,7 @@ This changelog records all notable changes to the official InfluxDB 3 MCP Server
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.2.0]
 
 ### Added
 
@@ -85,7 +85,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `write_line_protocol` resends a write that InfluxDB refused
   (`write_unavailable` for a 429 or 503, and `write_connection_refused`)
-  before it answers: after 1 second, then 2 seconds, or after a
+  unless InfluxDB reports rejected lines. It waits 1 second, then 2 seconds, or uses a
   `Retry-After` of up to 5 seconds. Nothing was stored, so a resend can't
   store a second copy. An agent can't wait between calls, and in the 2.1.0
   evals it resent at once. When every attempt is refused, these errors now
@@ -110,6 +110,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stdio. Tools, resources, prompts, and their responses are unchanged.
 - A `tools/call` request with no tool `name` now gets JSON-RPC error
   `-32602` (invalid params) instead of `-32603` (internal error).
+
+### Fixed
+
+- `get_help` now describes its zero-argument interface. For a missing Cloud
+  Serverless DBRP mapping, `error.fix` explains when to use SQL and when
+  to ask an operator for a mapping.
+- Updated the locked `follow-redirects` dependency to 1.16.2.
 
 ## [2.1.0]
 

@@ -9,6 +9,9 @@ jobs:
     name: Publish to npm
     runs-on: ubuntu-latest
     environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -19,7 +22,6 @@ jobs:
       - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
         with:
           node-version: "24"
-          registry-url: "https://registry.npmjs.org"
           # A release must not restore a dependency cache that another workflow wrote.
           package-manager-cache: false
 
@@ -30,15 +32,13 @@ jobs:
           TAG_NAME: ${{ github.event.release.tag_name }}
         run: node scripts/check-versions.js
 
-      - name: Publish package with pnpm
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Publish package with npm trusted publishing
         run: |
           version="$(node -p "require('./package.json').version")"
           if [[ "$version" == *-* ]]; then
-            pnpm publish --no-git-checks --tag prerelease
+            npm publish --tag prerelease
           else
-            pnpm publish --no-git-checks
+            npm publish
           fi
 
   mcp-registry-publish:
