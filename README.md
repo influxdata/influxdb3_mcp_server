@@ -181,7 +181,7 @@ When a call fails, read `error.code`, `error.recovery`, and `error.retryable`:
 - An InfluxQL query to a Cloud Serverless bucket without a DBRP mapping fails
   with `influxql_bucket_not_mapped`. Cloud Serverless answers InfluxQL only
   for a bucket that has a mapping. Use `query_sql`, which needs no mapping, or
-  create one with `POST /api/v2/dbrps`.
+  ask an operator to create a default mapping with `POST /api/v2/dbrps`.
 - Other server failures have `recovery: "none"`.
 
 `EXPLAIN ANALYZE` runs the query within the same bounds and adds a
@@ -878,7 +878,7 @@ claude mcp add --transport http influxdb https://mcp.example.com/mcp \
 
 #### Run locally with npx
 
-After version 2.1.0 is published, configure your MCP client to run it with `npx`.
+To run version 2.2.0 with `npx`, configure your MCP client as follows.
 This method requires no separate install or build step.
 
 ```json
@@ -886,7 +886,7 @@ This method requires no separate install or build step.
   "mcpServers": {
     "influxdb": {
       "command": "npx",
-      "args": ["-y", "@influxdata/influxdb3-mcp-server@2.1.0"],
+      "args": ["-y", "@influxdata/influxdb3-mcp-server@2.2.0"],
       "env": {
         "INFLUX_DB_INSTANCE_URL": "http://localhost:8181/",
         "INFLUX_DB_TOKEN": "<YOUR_INFLUXDB_TOKEN>",
@@ -1064,7 +1064,7 @@ await mcp.update_database({
 
 ## Support and troubleshooting
 
-- Use the `get_help` tool for built-in help and troubleshooting.
+- Call `get_help` without arguments for built-in help and troubleshooting.
 - For connection issues, check your environment variables and InfluxDB instance status.
 - For advanced configuration, see the comments in the example `.env` and MCP config files.
 
@@ -1081,12 +1081,16 @@ Bad request: invalid line protocol - multiple instances of 'region' tag found
 A failed write also has `error.code`, `error.recovery`, and `write.stored`,
 which says whether anything was stored: `some`, `none`, or `unknown`.
 
-When InfluxDB refuses a write, `write_line_protocol` waits and resends it
+When InfluxDB identifies rejected lines, `write_line_protocol` never resends
+the whole batch automatically. For example, if line 2 of a two-line batch
+fails and `write.stored` is `some`, correct and resend only line 2.
+
+For a temporary refusal without line-level results, the tool waits and resends the write
 before it answers: after 1 second, then after 2 seconds, or after the
 `Retry-After` time when InfluxDB sends one of 5 seconds or less. A longer
 `Retry-After` ends the retries. Nothing was stored, so a resend can't store
 a second copy. If every attempt is refused, the error has `recovery: "none"`,
-`write.stored: "none"`, and `write.attempts`, and says to report the failure
+`write.stored: "none"`, and, after a resend, `write.attempts`. Report the failure
 and offer to try again later:
 
 - HTTP 429 and 503 return `write_unavailable`.
@@ -1118,7 +1122,7 @@ Other products ignore them.
 
 ### Product coverage
 
-2.1.0 was tested against these products:
+Version 2.1.0 was tested against these products:
 
 - **InfluxDB 3 Core and Enterprise 3.12.3:** the live test suite, and agent evals for reads and writes.
   See [InfluxDB 3.12 compatibility](#influxdb-312-compatibility).

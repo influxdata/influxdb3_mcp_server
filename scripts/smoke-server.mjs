@@ -100,7 +100,7 @@ try {
         names.includes("write_line_protocol"),
         profile !== "readonly",
       );
-      assert.equal(names.includes("create_database"), profile !== "readonly");
+      assert.equal(names.includes("create_database"), profile === "operator");
       const result = await client.callTool({
         name: "query_sql",
         arguments: {
