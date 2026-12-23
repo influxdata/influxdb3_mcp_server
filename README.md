@@ -1122,19 +1122,25 @@ Other products ignore them.
 
 ### Product coverage
 
-Version 2.1.0 was tested against these products:
+Version 2.2.0 was tested against these products:
 
-- **InfluxDB 3 Core and Enterprise 3.12.3:** the live test suite, and agent evals for reads and writes.
+- **InfluxDB 3 Core and Enterprise 3.12.4:** the live test suite, and agent evals for reads and writes over stdio.
   See [InfluxDB 3.12 compatibility](#influxdb-312-compatibility).
-- **InfluxDB Cloud Dedicated and Cloud Serverless:** agent evals for SQL and InfluxQL reads and for a write followed by a read.
-- **InfluxDB 3 Cloud:** agent evals for `health_check`, `list_databases`, `list_tables`, and `query_sql`, with an admin token and with a read-only token.
+- **HTTP transport:** agent evals against Core 3.12.4 with a token sent by the client, and in `oauth` mode with a local test issuer.
+- **InfluxDB Cloud Serverless:** live integration tests for health, listing databases, a simple query, query errors, and query formats. No agent evals.
+
+These weren't tested for 2.2.0:
+
+- **InfluxDB Cloud Dedicated and InfluxDB 3 Cloud:** last tested with 2.1.0.
 - **InfluxDB Clustered:** not tested against a live cluster.
+- **`oauth` mode with an external identity provider:** last checked during development.
+  See [Optional HTTP transport](#optional-http-transport).
 
 ### InfluxDB 3.12 compatibility
 
 Write and query errors were checked against InfluxDB 3.12.2 and 3.12.3 Core
 and Enterprise, including a multi-node Enterprise cluster. The live test
-suite passes on 3.12.3. A write to a Core 3.12.3 node that stops mid-write
+suite passes on 3.12.3 and 3.12.4. A write to a Core 3.12.3 node that stops mid-write
 gets an empty reply instead of a reset connection. This server reports both
 as `write_outcome_unknown`.
 
