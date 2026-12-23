@@ -28,6 +28,10 @@ const retryAfter = (seconds: number) => ({
 
 /** A Core write whose HTTP client answers with `replies` in order. */
 function writeAnswering(...replies: unknown[]) {
+  return send(LINE, replies);
+}
+
+function send(lines: string, replies: unknown[]) {
   const post = vi.fn();
   for (const reply of replies) {
     if (reply === ACCEPTED) post.mockResolvedValueOnce(reply);
@@ -35,7 +39,7 @@ function writeAnswering(...replies: unknown[]) {
   }
   const base = stubBaseService(InfluxProductType.Core);
   vi.mocked(base.getInfluxHttpClient).mockReturnValue({ post } as any);
-  const write = new WriteService(base).writeLineProtocol(LINE, "db", {
+  const write = new WriteService(base).writeLineProtocol(lines, "db", {
     precision: "second",
   });
   // Recorded now so a rejection before the timers run isn't unhandled.
@@ -114,6 +118,23 @@ describe("a write the server refused, so nothing was stored", () => {
 });
 
 describe("a write that may have been stored", () => {
+  it.each([429, 503])(
+    "never replays a partial batch on HTTP %i",
+    async (status) => {
+      const data = [{ line_number: 2, error_message: "bad field" }];
+      const { post, outcome } = send("m v=1\nm v=2", [
+        { response: { status, data: { data } } },
+      ]);
+      await vi.runAllTimersAsync();
+
+      const error = (await outcome) as OperationError;
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(error.code).toBe("write_lines_rejected");
+      expect(error.write?.stored).toBe("some");
+      expect(error.fix).toContain("resend only the rejected lines");
+    },
+  );
+
   it("isn't resent by the server", async () => {
     const { post, outcome } = writeAnswering(resetConnection);
 

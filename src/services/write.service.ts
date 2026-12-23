@@ -40,6 +40,7 @@ function delayBeforeResend(
   error: OperationError,
   attempt: number,
 ): number | undefined {
+  if (error.write?.stored !== "none") return undefined;
   if (!CODES_THAT_STORED_NOTHING.includes(error.code)) return undefined;
   const planned = RETRY_DELAYS_MS[attempt - 1];
   if (planned === undefined) return undefined;
