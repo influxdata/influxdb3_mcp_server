@@ -83,6 +83,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `write_line_protocol` rejects `data` that has no line protocol records, such
+  as an empty string or only comments, with `invalid_arguments`. Before, it
+  sent the request and reported success, and InfluxDB 3 Enterprise created the
+  named database if it didn't exist.
 - `write_line_protocol` resends a write that InfluxDB refused
   (`write_unavailable` for a 429 or 503, and `write_connection_refused`)
   unless InfluxDB reports rejected lines. It waits 1 second, then 2 seconds, or uses a

@@ -5,6 +5,7 @@ import {
   OperationError,
   resolveWriteError,
 } from "./error-resolution.service.js";
+import { lineProtocolRecords } from "./line-protocol.js";
 
 export type Precision = "nanosecond" | "microsecond" | "millisecond" | "second";
 
@@ -63,6 +64,13 @@ export class WriteService {
     options: LineProtocolWriteOptions,
   ): Promise<void> {
     this.baseService.validateDataCapabilities();
+    // InfluxDB accepts an empty body and can create the database from it.
+    if (lineProtocolRecords(lineProtocol).length === 0) {
+      throw new OperationError(
+        "Invalid arguments: data has no line protocol records. Nothing was sent to InfluxDB.",
+        "invalid_arguments",
+      );
+    }
     const product = this.baseService.getConnectionInfo().type;
     const { precision, noSync = false } = options;
 
