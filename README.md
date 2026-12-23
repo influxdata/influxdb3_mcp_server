@@ -1134,7 +1134,7 @@ These weren't tested for 2.2.0:
 - **InfluxDB Cloud Dedicated and InfluxDB 3 Cloud:** last tested with 2.1.0.
 - **InfluxDB Clustered:** not tested against a live cluster.
 - **`oauth` mode with an external identity provider:** last checked during development.
-  See [Optional HTTP transport](#optional-http-transport).
+  See [Optional HTTP transport](#optional-http-transport-experimental).
 
 ### InfluxDB 3.12 compatibility
 
